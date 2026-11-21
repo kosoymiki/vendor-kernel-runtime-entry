@@ -52,7 +52,7 @@ PASS ktramp Stage E gate
 ```
 
 Artifact: `ktramp.ko`, sha256
-`edf1d550520bf540d71ae4271dce051a109789d2f6d00ebcc7e4d7841c82b698`.
+`a66d5ba9817cb141799a438262df692ac0069c9e7eb21df03a7d2f2c31e99a32`.
 
 The wrapper is entered by genuine reclaim; the Stage E policy then makes a
 generation-tier decision: cold pages get the full scan (branch 7), a young
@@ -113,6 +113,49 @@ calls the original implementation, then restored. That is the mechanism a 7.4
   is composed from `kpatch`/`ktramp`/kprobe hooks and side tables, not from a
   vmscan rebuild. The exact `min_seq/max_seq` clock and per-generation LRU lists
   remain M4 fidelity work (see `docs/BACKPORT-7.4.md`).
+
+## Panic safety (2026-11-11)
+
+The vendor kernel builds with `CONFIG_UBSAN_TRAP=y` (`-fsanitize-undefined-trap-on-error`)
+and `panic_on_oops=1`, so any out-of-bounds index in this module becomes
+`brk #0x5512` -> oops -> **panic and reboot**. A QEMU log from the a10/a80
+regimes shows exactly that (`Internal error: BRK handler: f2005512`,
+`pc wrap+0x738`), while the counter gate still reported PASS because it never
+grepped for the oops.
+
+Mitigations in this module:
+
+- every per-memcg (`mg_*`) and per-lruvec (`lv_*`) array access goes through
+  `mg_idx()` / `lv_idx()`, which clamp a bad index and count it instead of
+  indexing out of bounds;
+- `/proc/ktramp` reports `oob=<mg>,<lv>` — the next run tells which domain
+  produced the bad index without a crash;
+- `allow_patch=0` by default: a plain `insmod` cannot patch kernel text;
+- text patching requires `aarch64_insn_patch_text` (stop_machine) and drains
+  in-flight callers before unload;
+- `tests/qemu_ktramp_gdb_gate.sh` proves the patched entry with gdb.
+
+Root cause found with r2 on the crashing `.ko`: the trap was the **branch 9**
+path of `kt_policy_nr` (`0x6bd0 mov w12, wzr` -> `0x6c1c cbz w12 -> brk #0x5512`),
+because the out-parameter was written inside every branch. `kt_policy_nr` now
+computes the decision once and writes `*branch` exactly once on every path.
+Verified with `tests/qemu_ktramp_a10_probe.sh`: `branch=0,0,0,0,0,0,0,0,142,...`
+(branch 9 taken 142 times), `oob=0,0`, no `BRK handler`/panic in the guest.
+
+## Safety
+
+- **`allow_patch` opt-in.** `insmod ktramp.ko` alone only resolves symbols,
+  registers kprobes and creates `/proc/ktramp`; it cannot patch kernel text.
+  Patching requires `insmod ktramp.ko allow_patch=1` and then a policy write.
+  `0`/`1` writes (restore/detach) always work.
+- **stop_machine only.** `patch_on` refuses to patch unless
+  `aarch64_insn_patch_text` (stop_machine) resolves; the nosync variant is never
+  used on a live hot function.
+- **In-flight drain.** `wrap` counts callers; `rmmod` restores the entry and
+  waits for the count to reach zero before the module text can be freed.
+- **gdb gate.** `tests/qemu_ktramp_gdb_gate.sh` attaches gdb to the QEMU
+  gdbstub, breaks at the patched address, single-steps the branch and asserts
+  the PC lands at the branch destination with no panic.
 
 ## Safety
 

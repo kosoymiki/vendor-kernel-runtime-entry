@@ -123,7 +123,7 @@ vh_off=0 kt_off=0 vh_rm=0 kt_rm=0 vh_gone kt_gone vh_mod_gone kt_mod_gone
 первым вытесняется самое старое поколение — порядок MGLRU на реальных списках,
 без структур `lru_gen`.
 
-QEMU (`tests/qemu_vmscan_hook_gate.sh`, модуль sha `20ec5b71…`):
+QEMU (`tests/qemu_vmscan_hook_gate.sh`, модуль sha `afa10a62…`):
 
 ```
 poll=18 pgscan=9045
@@ -141,7 +141,7 @@ restore_rc=0 ... rmmod_rc=0 proc_gone module_gone
 Сортировка теперь покрывает `LRU_INACTIVE_ANON`, `LRU_ACTIVE_ANON`,
 `LRU_INACTIVE_FILE`, `LRU_ACTIVE_FILE`: старые active-страницы первыми
 демотируются `shrink_active_list`, а головы inactive-списков несут самое
-старое поколение. QEMU (`sha 20ec5b71…`): `calls=89`, `scans=19424`,
+старое поколение. QEMU (`sha afa10a62…`): `calls=89`, `scans=19424`,
 `moved=9366762`, `buckets=14095,2891,1954,9347822`, `pgscan_file=8961`,
 restore/unload чистые.
 
@@ -164,7 +164,7 @@ sysfs-переключатель THP изменить нельзя. Vendor-пу�
 Вторая цель: `shrink_node_memcgs` (`0xffffffea8be3abdc`) патчится
 трамплином с копированием пролога (7 инструкций, ветвление назад на
 `target+28`); обёртка считает вызовы и в boost-режиме пишет `sc->priority`
-(`0x2b`) в 0 перед вызовом оригинала. QEMU (`sha 20ec5b71…`): `sn_hooked=1`,
+(`0x2b`) в 0 перед вызовом оригинала. QEMU (`sha afa10a62…`): `sn_hooked=1`,
 `sn_calls=2`, `sn_boost=1`, `pgscan_file=2144`; restore `sn_hooked 1→0`,
 `rmmod_rc=0`, `proc_gone`, `module_gone`. Это точка перехвата скана
 per-node/memcg; данные per-memcg — из vendor-tracepoint.

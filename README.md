@@ -173,9 +173,9 @@ Full detail, including what text patching does *not* prove: [`docs/ENTRYPOINTS.m
 |---|---|---|---|---|
 | [`kbootstrap`](kernel/) | 1.0.0 | stable probe | CFI bridge, kallsyms resolution, raw payload, `/proc` control | `payload_result=42` · `065f520b…` |
 | [`kpatch`](modules/kpatch/) | 1.0.2 | probe | save → `aarch64_insn_patch_text_nosync` → verify → restore of a syscall | `getpid 114 → 0 → 118` · `c4f9a319…` |
-| [`ktramp`](modules/ktramp/) | 1.5.0 | experimental | Stage K/L/M: resident generation histogram + `min_seq`/window clock, hot-page bloom, tiered generation scan, `min_ttl` floor | `res`/`min`/`win`, `bloom=`, `ttlfloor=` live; Stage-K and Stage-L/M gates · `edf1d550…` |
+| [`ktramp`](modules/ktramp/) | 1.5.1 | experimental | Stage K/L/M: resident generation histogram + `min_seq`/window clock, hot-page bloom, tiered generation scan, `min_ttl` floor | `res`/`min`/`win`, `bloom=`, `ttlfloor=` live; Stage-K and Stage-L/M gates · `a66d5ba9…` |
 | [`mglru_probe`](modules/mglru/) | 1.0.6 | experimental | reclaim-path kprobes + real `scan_control.priority` policy (0x2b), clean rmmod | `changed=11/11`, `gt0=11`, `pgscan=6071/2464` · `754d20b9…` |
-| [`vmscan_hook`](modules/vmscan_hook/) | 1.4.0 | experimental | custom `shrink_lruvec`, four-list generation sort, `shrink_node_memcgs` entry hook (trampoline + priority boost) | `sn_calls=2`, `sn_boost=1`, `pgscan=2144`; sort `moved=9.3M` · `20ec5b71…` |
+| [`vmscan_hook`](modules/vmscan_hook/) | 1.5.0 | experimental | custom `shrink_lruvec`, four-list generation sort, `shrink_node_memcgs` entry hook (trampoline + priority boost) | `sn_calls=2`, `sn_boost=1`, `pgscan=2144`; sort `moved=9.3M` · `afa10a62…` |
 
 The library is the point of the project: each module is built from this tree by
 one builder, gated in QEMU, and shipped with its evidence. New backports
@@ -222,7 +222,7 @@ Every build runs the ELF/ABI/CRC gates and prints `PASS` per artifact:
 ```
 ktramp.ko   entries=5  imports=4  crc_bad=0  not_exported=0
 OK ktramp: this_module=000400 init=0000000000000190 exit=00000000000003c0
-sha256 edf1d550520bf540d71ae4271dce051a109789d2f6d00ebcc7e4d7841c82b698
+sha256 a66d5ba9817cb141799a438262df692ac0069c9e7eb21df03a7d2f2c31e99a32
 ```
 
 ## Adapt to your device
@@ -252,9 +252,9 @@ modes.
 |---|---|---|
 | `kbootstrap.ko` | `065f520b1b562f55eef48a138a12d4df3c18d51357bcbacb39b46d1e9a33c593` | `tests/qemu_payload_gate.sh` |
 | `kpatch.ko` | `c4f9a319feb6da9d8989bbdb15903bcb6ccce4c361c1fcd1edfc237dfe5ddf11` | `tests/qemu_probe_gate.sh` |
-| `ktramp.ko` | `edf1d550520bf540d71ae4271dce051a109789d2f6d00ebcc7e4d7841c82b698` | `tests/qemu_ktramp_gate.sh` |
+| `ktramp.ko` | `a66d5ba9817cb141799a438262df692ac0069c9e7eb21df03a7d2f2c31e99a32` | `tests/qemu_ktramp_gate.sh` |
 | `mglru_probe.ko` | `754d20b990bcd022e8766cbe79676eec847dcdfe50e05f99af660dcddf940ea4` | `tests/qemu_mglru_gate.sh` |
-| `vmscan_hook.ko` | `20ec5b71b590f712561a4c4c62e499ebcb06f4453004e7069c3b68e21ce53623` | `tests/qemu_vmscan_hook_gate.sh` |
+| `vmscan_hook.ko` | `afa10a62938ecf67453ddb120cfde81a622e64db0d002323cbc5402b16e83ee9` | `tests/qemu_vmscan_hook_gate.sh` |
 
 Measured on QEMU with the exact stock `Image` (`-smp 1`, `maxcpus=1`):
 
@@ -338,6 +338,7 @@ explicit gap list; the 5.10 → 7.4 delta is measured in
 | [v1.6.0](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v1.6.0) | Stage H: generation-bucket sort of inactive lists (oldest-first), `buckets=5743/865/0/8.9M`, `pgscan=9045` |
 | [v1.7.0](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v1.7.0) | Stage I: sort over all four evictable lists, folio head normalization, THP runtime-disabled evidence |
 | [v1.8.0](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v1.8.0) | Stage J: `shrink_node_memcgs` entry hook (copied-prologue trampoline, priority boost), `sn_calls=2`, `pgscan=2144` |
+| [v2.0.1](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v2.0.1) | Safety: `allow_patch` opt-in (default 0), stop_machine-only text patching, in-flight drain before unload, gdb entry-verification gate |
 | [v2.0.0](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v2.0.0) | Stage K/L/M: generation clock (`min_seq`/window), hot-page bloom filter, tiered generation scan, `min_ttl` floor — functional MGLRU parity |
 | [v1.9.0](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v1.9.0) | Stage K: per-memcg resident generation histogram, `min_seq`/window clock |
 | [v1.5.0](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v1.5.0) | `vmscan_hook` 1.1.0 young-page rotation (`moved`, `ttl_ms`), rebuild-identical `.ko`, reworked hero, five new infographics, gate extended to packaged `dist/` metadata |

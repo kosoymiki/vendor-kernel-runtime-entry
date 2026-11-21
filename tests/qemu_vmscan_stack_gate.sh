@@ -21,8 +21,8 @@ mount -t proc proc /proc; mount -t sysfs sysfs /sys; mount -t tmpfs tmpfs /tmp
 for x in 'null 1 3' 'zero 1 5' 'console 5 1' 'kmsg 1 11'; do set -- $x; mknod /dev/$1 c $2 $3 2>/dev/null; done
 mknod /dev/loop0 b 7 0 2>/dev/null
 echo "=== VMSSCAN STACK ==="
-insmod /module/ktramp.ko; echo "kt_ins=$?"
-insmod /module/vmscan_hook.ko; echo "vh_ins=$?"
+insmod /module/ktramp.ko allow_patch=1; echo "kt_ins=$?"
+insmod /module/vmscan_hook.ko allow_patch=1; echo "vh_ins=$?"
 losetup /dev/loop0 /disk.img; mount -t ext4 -o ro /dev/loop0 /mnt
 cat /mnt/big > /dev/null
 while true; do cat /mnt/big > /dev/null; done &
@@ -47,7 +47,7 @@ echo "=== DONE ==="
 while true; do sleep 5; done
 INIT
 chmod 755 "$ROOT/init"; ( cd "$ROOT" && find . -print0 | cpio --null -o -H newc 2>/dev/null | gzip -1 > "$TMP/initramfs.cpio.gz" )
-timeout 90 "$QEMU" -M virt -cpu cortex-a72 -smp 1 -m "$KB_MEM" -accel tcg,thread=single -kernel "$KB_IMAGE" -initrd "$TMP/initramfs.cpio.gz" -append "console=ttyAMA0 nokaslr rdinit=/init panic=-1 loglevel=7 maxcpus=1" -nographic -no-reboot > "$TMP/serial.log" 2>&1 || true
+timeout 90 "$QEMU" -M virt -cpu cortex-a72 -smp "${KB_SMP:-1}" -m "$KB_MEM" -accel tcg,thread=${KB_TCG_THREADS:-single} -kernel "$KB_IMAGE" -initrd "$TMP/initramfs.cpio.gz" -append "console=ttyAMA0 ${KB_EXTRA_APPEND:-panic_on_oops=1} rdinit=/init panic=-1 loglevel=7 ${KB_CPU_APPEND:-}" -nographic -no-reboot > "$TMP/serial.log" 2>&1 || true
 OUT=$(sed -n '/=== VMSSCAN STACK/,/=== DONE ===/p' "$TMP/serial.log" | tr -d '\r')
 echo "$OUT" | grep -vE '^\s*$'
 fail=0
@@ -65,4 +65,6 @@ chk 'kt_gone' "ktramp proc gone"
 chk 'vh_mod_gone' "vmscan_hook module gone"
 chk 'kt_mod_gone' "ktramp module gone"
 if echo "$OUT" | grep -q 'Kernel panic'; then echo "FAIL kernel panic"; fail=1; fi
+oops=$(grep -cE 'Internal error|BRK handler|Kernel panic|Unable to handle|Oops' "$TMP"/serial*.log 2>/dev/null | awk -F: '{s+=$2} END {print s+0}')
+check "$([ "${oops:-0}" = 0 ] && echo 1 || echo 0)" "no oops/panic in the guest log (matches=$oops)"
 [ "$fail" = 0 ] && echo "PASS vmscan stack gate" || { echo "FAIL vmscan stack gate"; exit 1; }

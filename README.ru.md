@@ -175,9 +175,9 @@ CFI-мост — самая интересная часть. `__cfi_check` не�
 |---|---|---|---|---|
 | [`kbootstrap`](kernel/) | 1.0.0 | stable probe | CFI-мост, резолв kallsyms, raw payload, `/proc` | `payload_result=42` · `065f520b…` |
 | [`kpatch`](modules/kpatch/) | 1.0.2 | probe | save → `aarch64_insn_patch_text_nosync` → проверка → restore | `getpid 114 → 0 → 118` · `c4f9a319…` |
-| [`ktramp`](modules/ktramp/) | 1.5.0 | экспериментальный | Stage K/L/M: резидентная гистограмма поколений + `min_seq`/window-часы, bloom горячих страниц, ярусный скан поколений, порог `min_ttl` | `res`/`min`/`win`, `bloom=`, `ttlfloor=` live; гейты Stage-K и Stage-L/M · `edf1d550…` |
+| [`ktramp`](modules/ktramp/) | 1.5.1 | экспериментальный | Stage K/L/M: резидентная гистограмма поколений + `min_seq`/window-часы, bloom горячих страниц, ярусный скан поколений, порог `min_ttl` | `res`/`min`/`win`, `bloom=`, `ttlfloor=` live; гейты Stage-K и Stage-L/M · `a66d5ba9…` |
 | [`mglru_probe`](modules/mglru/) | 1.0.6 | экспериментальный | kprobe на reclaim path + реальная политика `scan_control.priority` (0x2b), чистый rmmod | `changed=11/11`, `gt0=11`, `pgscan=6071/2464` · `754d20b9…` |
-| [`vmscan_hook`](modules/vmscan_hook/) | 1.4.0 | экспериментальный | кастомный `shrink_lruvec`, четырёхсписковая сортировка, entry-хук `shrink_node_memcgs` (трамплин + priority boost) | `sn_calls=2`, `sn_boost=1`, `pgscan=2144`; sort `moved=9.3M` · `20ec5b71…` |
+| [`vmscan_hook`](modules/vmscan_hook/) | 1.5.0 | экспериментальный | кастомный `shrink_lruvec`, четырёхсписковая сортировка, entry-хук `shrink_node_memcgs` (трамплин + priority boost) | `sn_calls=2`, `sn_boost=1`, `pgscan=2144`; sort `moved=9.3M` · `afa10a62…` |
 
 Смысл проекта — именно библиотека: каждый модуль собирается из этого дерева
 одним builder'ом, проходит QEMU-гейт и поставляется вместе со своим evidence.
@@ -225,7 +225,7 @@ KB_MODULE_SRC=$PWD/modules/ktramp KB_MODNAME=ktramp \
 ```
 ktramp.ko   entries=5  imports=4  crc_bad=0  not_exported=0
 OK ktramp: this_module=000400 init=0000000000000190 exit=00000000000003c0
-sha256 edf1d550520bf540d71ae4271dce051a109789d2f6d00ebcc7e4d7841c82b698
+sha256 a66d5ba9817cb141799a438262df692ac0069c9e7eb21df03a7d2f2c31e99a32
 ```
 
 ## Адаптация под своё устройство
@@ -254,9 +254,9 @@ tools/adapt_kernel.sh --profile profiles/my-device/profile.env --qemu
 |---|---|---|
 | `kbootstrap.ko` | `065f520b1b562f55eef48a138a12d4df3c18d51357bcbacb39b46d1e9a33c593` | `tests/qemu_payload_gate.sh` |
 | `kpatch.ko` | `c4f9a319feb6da9d8989bbdb15903bcb6ccce4c361c1fcd1edfc237dfe5ddf11` | `tests/qemu_probe_gate.sh` |
-| `ktramp.ko` | `edf1d550520bf540d71ae4271dce051a109789d2f6d00ebcc7e4d7841c82b698` | `tests/qemu_ktramp_gate.sh` |
+| `ktramp.ko` | `a66d5ba9817cb141799a438262df692ac0069c9e7eb21df03a7d2f2c31e99a32` | `tests/qemu_ktramp_gate.sh` |
 | `mglru_probe.ko` | `754d20b990bcd022e8766cbe79676eec847dcdfe50e05f99af660dcddf940ea4` | `tests/qemu_mglru_gate.sh` |
-| `vmscan_hook.ko` | `20ec5b71b590f712561a4c4c62e499ebcb06f4453004e7069c3b68e21ce53623` | `tests/qemu_vmscan_hook_gate.sh` |
+| `vmscan_hook.ko` | `afa10a62938ecf67453ddb120cfde81a622e64db0d002323cbc5402b16e83ee9` | `tests/qemu_vmscan_hook_gate.sh` |
 
 Измерено в QEMU на точном стоковом `Image` (`-smp 1`, `maxcpus=1`):
 
@@ -339,6 +339,7 @@ QEMU и явным списком пробелов; дельта 5.10 → 7.4 и
 | [v1.6.0](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v1.6.0) | Stage H: поколенческая сортировка inactive-списков (oldest-first), `buckets=5743/865/0/8.9M`, `pgscan=9045` |
 | [v1.7.0](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v1.7.0) | Stage I: сортировка всех четырёх evictable-списков, folio head normalization, evidence про runtime-выключенный THP |
 | [v1.8.0](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v1.8.0) | Stage J: entry-хук `shrink_node_memcgs` (трамплин с копированием пролога, priority boost), `sn_calls=2`, `pgscan=2144` |
+| [v2.0.1](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v2.0.1) | Безопасность: opt-in `allow_patch` (по умолчанию 0), патчинг только через stop_machine, дренаж in-flight перед выгрузкой, gdb-гейт проверки входа |
 | [v2.0.0](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v2.0.0) | Stage K/L/M: часы поколений (`min_seq`/window), bloom горячих страниц, ярусный скан поколений, порог `min_ttl` — функциональный паритет MGLRU |
 | [v1.9.0](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v1.9.0) | Stage K: per-memcg резидентная гистограмма поколений, `min_seq`/window-часы |
 | [v1.5.0](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v1.5.0) | `vmscan_hook` 1.1.0: ротация молодых страниц (`moved`, `ttl_ms`), воспроизводимый `.ko`, переработанная шапка, пять новых инфографик, гейт расширен на `module.prop` в `dist/` |

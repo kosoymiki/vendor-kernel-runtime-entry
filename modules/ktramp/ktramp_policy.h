@@ -131,48 +131,55 @@ static inline void kt_policy_nr(unsigned long *n, unsigned long d,
 				unsigned long age_old, unsigned long age_all,
 				int *branch)
 {
+	unsigned long yc = young + cold;
+	unsigned long young_pct = yc ? (young * 100 / yc) : 0;
+	unsigned long old_pct = age_all ? (age_old * 100 / age_all) : 0;
+	int b;
+
 	if (d) {
 		if (d <= (d_small ? d_small : 32)) {
 			n[2] = 0;
 			n[3] = 0;
-			*branch = 1;
+			b = 1;
 		} else {
 			n[2] /= 2;
 			n[3] /= 2;
-			*branch = 2;
+			b = 2;
 		}
-	} else if (young + cold > 0 && young * 100 / (young + cold) > 60) {
+	} else if (yc && young_pct > 60) {
 		/* Young working set dominates: protect it, scan file less. */
 		n[2] /= 2;
 		n[3] /= 2;
-		*branch = 6;
-	} else if (young + cold > 0 && young * 100 / (young + cold) < 20) {
+		b = 6;
+	} else if (yc && young_pct < 20) {
 		/* Cold pages dominate: keep full scan (evict oldest first). */
-		*branch = 7;
-	} else if (age_all > 0 && age_old * 100 / age_all > 70) {
+		b = 7;
+	} else if (age_all && old_pct > 70) {
 		/* Evictions are old pages: full scan. */
-		*branch = 8;
-	} else if (age_all > 0 && age_old * 100 / age_all < 30) {
+		b = 8;
+	} else if (age_all && old_pct < 30) {
 		/* Evictions are young pages: protect the working set. */
 		n[2] /= 2;
 		n[3] /= 2;
-		*branch = 9;
+		b = 9;
 	} else if (gen) {
 		n[0] = 0;
 		n[1] = 0;
-		*branch = 3;
+		b = 3;
 	} else {
 		n[2] /= 2;
 		n[3] /= 2;
-		*branch = 4;
+		b = 4;
 	}
-	/* can_swap only gates anon scanning; it never overrides the file
-	 * policy above. Without swap the kernel already zeroes anon counts
-	 * (mm/vmscan.c:2522), so this is normally a no-op. */
+	/* can_swap only gates anon scanning; it never overrides the file policy
+	 * above. Without swap the kernel already zeroes anon counts. */
 	if (!swap) {
 		n[0] = 0;
 		n[1] = 0;
 	}
+	/* Exactly one assignment, on every path: no path leaves the out-param
+	 * unwritten (that shape produced a UBSAN trap in the a10/a80 build). */
+	*branch = b;
 }
 
 #endif /* KTRAMP_POLICY_H */

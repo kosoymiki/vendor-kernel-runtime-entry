@@ -30,7 +30,7 @@
 <rect width="1280" height="540" fill="url(#grid)" opacity="0.35"/>
 <circle cx="153" cy="0" r="409" fill="url(#glowc)"/>
 <circle cx="1177" cy="540" r="358" fill="url(#glowv)"/>
-<text x="64" y="60" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="12" fill="#22d3ee" font-weight="700" letter-spacing="3">VMSSCAN_HOOK  ·  v1.4.0</text>
+<text x="64" y="60" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="12" fill="#22d3ee" font-weight="700" letter-spacing="3">VMSSCAN_HOOK  ·  v1.5.0</text>
 <text x="64" y="98" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="26" fill="#e8eefb" font-weight="800">A custom reclaim path without rebuilding vmscan</text>
 <text x="64" y="126" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="12.5" fill="#8fa3bf" font-weight="400">Four moving parts, each observable from /proc and replayed by tests/qemu_vmscan_stack_gate.sh.</text>
 <rect x="64" y="158" width="560" height="148" rx="16" fill="url(#cardg)" stroke="#22314e" stroke-width="1"/>

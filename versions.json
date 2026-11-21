@@ -1,8 +1,8 @@
 {
   "_comment": "Single source of truth for release and module metadata. tools/make_assets.py renders it into the SVGs; tools/check_versions.py enforces that nothing drifts. Bump here first, then run the checklist in docs/RELEASE.md.",
   "release": {
-    "version": "2.0.0",
-    "versionCode": 15,
+    "version": "2.0.1",
+    "versionCode": 16,
     "date": "2026-11-11"
   },
   "modules": [
@@ -26,14 +26,15 @@
     },
     {
       "name": "ktramp",
-      "version": "1.5.0",
+      "version": "1.5.1",
       "status": "experimental",
-      "sha256": "edf1d550520bf540d71ae4271dce051a109789d2f6d00ebcc7e4d7841c82b698",
+      "sha256": "a66d5ba9817cb141799a438262df692ac0069c9e7eb21df03a7d2f2c31e99a32",
       "gate": "tests/qemu_ktramp_gate.sh",
-      "note": "Stage K/L/M: resident generation histogram + min_seq/window, hot-page bloom, tiered generation scanning, min_ttl floor",
+      "note": "Stage K/L/M MGLRU parity + allow_patch opt-in (default 0) + gdb entry verification",
       "dir": "modules/ktramp",
       "gate_stagek": "tests/qemu_ktramp_stagek_gate.sh",
-      "gate_stagel": "tests/qemu_ktramp_stageL_gate.sh"
+      "gate_stagel": "tests/qemu_ktramp_stageL_gate.sh",
+      "gate_gdb": "tests/qemu_ktramp_gdb_gate.sh"
     },
     {
       "name": "mglru_probe",
@@ -46,11 +47,11 @@
     },
     {
       "name": "vmscan_hook",
-      "version": "1.4.0",
+      "version": "1.5.0",
       "status": "experimental",
-      "sha256": "20ec5b71b590f712561a4c4c62e499ebcb06f4453004e7069c3b68e21ce53623",
+      "sha256": "afa10a62938ecf67453ddb120cfde81a622e64db0d002323cbc5402b16e83ee9",
       "gate": "tests/qemu_vmscan_hook_gate.sh",
-      "note": "custom shrink_lruvec + four-list sort + shrink_node_memcgs entry hook (trampoline, priority boost)",
+      "note": "custom shrink_lruvec + four-list sort + shrink_node_memcgs entry hook + allow_patch opt-in (default 0)",
       "dir": "modules/vmscan_hook"
     }
   ],

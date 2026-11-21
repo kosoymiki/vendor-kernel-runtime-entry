@@ -39,7 +39,7 @@ Offsets (verified by `scprobe`): `nr_to_reclaim 0x00`, bits `0x28`,
 ## Observed (QEMU, stock Image, 512 MiB, swapless)
 
 Gate: `tests/qemu_vmscan_hook_gate.sh`, module 1.1.0, sha256
-`20ec5b71b590f712561a4c4c62e499ebcb06f4453004e7069c3b68e21ce53623`
+`afa10a62938ecf67453ddb120cfde81a622e64db0d002323cbc5402b16e83ee9`
 (built twice from the same profile; one byte string both times).
 
 ```
@@ -86,7 +86,7 @@ unit-tested, not QEMU-exercised. QEMU: `calls=88`, `scans=20791`,
 `<4 ttl`, `>=4 ttl` / never accessed) and rebuilds them oldest-first under
 `pgdat->lru_lock`, so the kernel scanner evicts the oldest generation first.
 
-QEMU (`tests/qemu_vmscan_hook_gate.sh`, sha `20ec5b71…`):
+QEMU (`tests/qemu_vmscan_hook_gate.sh`, sha `afa10a62…`):
 
 ```
 poll=18 pgscan=9045
@@ -100,6 +100,16 @@ restore_rc=0 rmmod_rc=0 proc_gone module_gone
 Patches `shrink_node_memcgs` with a copied-prologue trampoline and a wrapper
 that counts calls and can boost `sc->priority` to 0. QEMU: `sn_hooked=1`,
 `sn_calls=2`, `sn_boost=1`, `pgscan=2144`; restore 1→0, rmmod clean.
+
+## Safety
+
+- **`allow_patch` opt-in.** A plain `insmod` cannot patch `shrink_lruvec`;
+  `insmod vmscan_hook.ko allow_patch=1` is required before any `/proc` write
+  enables the hook. `0` always restores.
+- **stop_machine only** (`aarch64_insn_patch_text`) and **in-flight drain**
+  before the module text is freed on unload.
+- **SMP/KASLR gates.** The QEMU gates run with `KB_SMP=4` and KASLR enabled,
+  matching the device instead of the old single-CPU `nokaslr` setup.
 
 ## Limits
 

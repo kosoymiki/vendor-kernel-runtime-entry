@@ -9,6 +9,8 @@
 #include <linux/kernel.h>
 #include <linux/kprobes.h>
 #include <linux/kallsyms.h>
+#include <linux/delay.h>
+#include <linux/atomic.h>
 #include <linux/proc_fs.h>
 #include <linux/fs.h>
 #include <linux/uaccess.h>
@@ -47,6 +49,10 @@ typedef int (*patch_fn)(void **, u32 *, int);
 static unsigned long target;		/* shrink_lruvec */
 static u32 orig0;
 static int hooked;
+static int allow_patch;
+static atomic_t inflight = ATOMIC_INIT(0);   /* CPUs inside my_shrink_lruvec */
+module_param(allow_patch, int, 0644);
+MODULE_PARM_DESC(allow_patch, "1 = allow /proc/vmscan_hook writes to patch shrink_lruvec (default 0)");
 static unsigned long calls, scans, reclaimed_pages, moved, ttl_ms = 50;
 static unsigned long sb[4], compound;
 
@@ -173,6 +179,7 @@ static noinline void my_shrink_lruvec(void *lruvec, void *sc)
 	int lru, guard = 0;
 
 	calls++;
+	atomic_inc(&inflight);
 	rotate_young((struct lruvec *)lruvec);
 	g_get_scan(lruvec, sc, nr);
 	while ((nr[0] || nr[2] || nr[3]) && guard++ < 4096) {
@@ -202,6 +209,7 @@ static noinline void my_shrink_lruvec(void *lruvec, void *sc)
 			g_cond_resched();
 	}
 	reclaimed_pages = *(unsigned long *)((char *)sc + SC_NR_RECLAIMED) - r0;
+	atomic_dec(&inflight);
 }
 
 static u32 br(u32 insn_addr, unsigned long dest, unsigned long src)
@@ -340,6 +348,8 @@ static ssize_t v_write(struct file *f, const char __user *ubuf, size_t len, loff
 	if (n < 0)
 		return n;
 	tmp[n] = 0;
+	if (tmp[0] != '0' && !allow_patch)
+		return -EPERM;
 	if (tmp[0] == 'm') {
 		sn_boost = 1;
 		rc = sn_patch_on();
@@ -411,6 +421,11 @@ static void __exit vh_exit(void)
 {
 	sn_patch_off();
 	patch_off();
+	{
+		int w = 0;
+		while (atomic_read(&inflight) && w < 200) { msleep(10); w++; }
+		if (atomic_read(&inflight)) pr_err("vmscan_hook: inflight=%d at unload\n", atomic_read(&inflight));
+	}
 	if (ak_reg)
 		unregister_kprobe(&akp);
 	if (vpde)

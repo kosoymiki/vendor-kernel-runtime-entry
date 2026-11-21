@@ -83,6 +83,7 @@ as structure** — the data structure is not replaced (side table instead).
 | G | `docs/MGLRU-STAGE-G.md` | `tests/qemu_ktramp_gate.sh` |
 | K (resident clock) | `docs/MGLRU.md` | `tests/qemu_ktramp_stagek_gate.sh` |
 | vmscan entry | `docs/VMSSCAN-HOOK.md` | `tests/qemu_vmscan_hook_gate.sh` |
+| gdb entry proof | `docs/MGLRU.md` | `tests/qemu_ktramp_gdb_gate.sh` |
 
 The 5.10 → 7.4 file/LOC delta and the feature matrix are in
 [`BACKPORT-7.4.md`](BACKPORT-7.4.md).

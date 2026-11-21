@@ -83,6 +83,7 @@ structure** — структура не заменяется (side table вме�
 | G | `docs/MGLRU-STAGE-G.ru.md` | `tests/qemu_ktramp_gate.sh` |
 | K (резидентные часы) | `docs/MGLRU.ru.md` | `tests/qemu_ktramp_stagek_gate.sh` |
 | вход vmscan | `docs/VMSSCAN-HOOK.ru.md` | `tests/qemu_vmscan_hook_gate.sh` |
+| gdb-доказательство входа | `docs/MGLRU.ru.md` | `tests/qemu_ktramp_gdb_gate.sh` |
 
 Дельта файлов/LOC 5.10 → 7.4 и матрица фич — в
 [`BACKPORT-7.4.ru.md`](BACKPORT-7.4.ru.md).

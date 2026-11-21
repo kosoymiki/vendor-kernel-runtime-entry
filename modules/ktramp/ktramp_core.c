@@ -5,6 +5,8 @@
 #include <linux/kernel.h>
 #include <linux/kprobes.h>
 #include <linux/kallsyms.h>
+#include <linux/delay.h>
+#include <linux/atomic.h>
 #include <linux/proc_fs.h>
 #include <linux/fs.h>
 #include <linux/uaccess.h>
@@ -35,8 +37,11 @@ static u32 orig0;
 static void *tramp;
 static void (*tramp_fn)(void*,void*,void*);
 static unsigned long calls, refaults, patched, last_dist, dist_sum, sum_nr, nr_calls, policy_applied;
+static int allow_patch;   /* explicit opt-in: without it /proc writes cannot patch kernel text */
 static int policy_on;
 static int policy_mode;   /* 2 = Stage E/G/K policy, 3 = Stage L/M bloom+tiered+ttl floor */
+module_param(allow_patch, int, 0644);
+MODULE_PARM_DESC(allow_patch, "1 = allow /proc/ktramp writes to patch get_scan_count (default 0)");
 static unsigned long cur_gen = 1, gen_tick;
 #define LVN 256
 static unsigned long lvkey[LVN], lvacc[LVN], lvgen[LVN], lvref[LVN], lvdist[LVN];
@@ -58,6 +63,27 @@ static unsigned long mg_ep_jif[MGN];           /* jiffies of the current scan ep
 static unsigned long *jiffies_p;
 static unsigned long min_ttl_ms = 1000;        /* MGLRU min_ttl floor (ms) */
 static unsigned long ttl_floor_hits;
+static unsigned long oob_mg, oob_lv;   /* index clamps that fired per domain (would have been UBSAN traps) */
+
+/* Defensive index clamps: every per-memcg/per-lruvec array access goes through
+ * these. A bad index is recorded and replaced instead of becoming an
+ * out-of-bounds access (the vendor kernel turns UBSAN traps into a panic when
+ * panic_on_oops=1). */
+static inline int mg_idx(int i)
+{
+	if (i < 0 || i >= MGN) { oob_mg++; return 0; }
+	return i;
+}
+static inline int lv_idx(int i)
+{
+	if (i < 0 || i >= LVN) { oob_lv++; return 0; }
+	return i;
+}
+static inline int age_idx(unsigned long a)
+{
+	return a == 0 ? 0 : a == 1 ? 1 : a == 2 ? 2 : 3;
+}
+static atomic_t inflight = ATOMIC_INIT(0);   /* CPUs inside wrap/trampoline */
 static unsigned long last_seq, last_win, last_ttl;
 static int last_mgi = -1;
 static unsigned long mgattr_exact, mgattr_fb, folio_heads, dist_hist[4], branch_hist[13];
@@ -187,10 +213,12 @@ static int a_handler(struct kprobe *p, struct pt_regs *r)
 		unsigned long old=ev_load(page), ns;
 		int b;
 		mi=mg_find(memcg);
+	if (mi >= 0) mi = mg_idx(mi);
+		if (mi >= 0) mi = mg_idx(mi);
 		ns=(mi>=0 && *(mgseq+mi)) ? *(mgseq+mi) : (cur_gen ? cur_gen : 1);
 		if(mi>=0 && old){
 			unsigned long a=ns>old?ns-old:0;
-			b=a==0?0:a==1?1:a==2?2:3;
+			b=age_idx(a);
 			if(*(mgres[mi]+b)) (*(mgres[mi]+b))--;
 		}
 		if(mi>=0) (*(mgres[mi]+0))++;
@@ -215,6 +243,7 @@ static int ev_handler(struct kprobe *p, struct pt_regs *r)
 		memcg=*(unsigned long *)(page+offsetof(struct page, mem_cgroup));
 		mg_touch(memcg,0);
 		mgi=mg_find(memcg);
+		if (mgi >= 0) mgi = mg_idx(mgi);
 		cur=(mgi>=0 && *(mgseq+mgi)) ? *(mgseq+mgi) : cur_gen;
 		if(mgi>=0){
 			unsigned long a = (eg && cur) ? (cur - eg) : 99;
@@ -227,6 +256,7 @@ static int ev_handler(struct kprobe *p, struct pt_regs *r)
 		}
 		mi=lv_for_memcg(memcg);
 		if(mi<0) mi=cur_lv;
+		if(mi>=0) mi=lv_idx(mi);
 		if(mi>=0){
 			if(eg && cur && eg==cur) (*(lvyoung+mi))++;
 			else (*(lvcold+mi))++;
@@ -242,6 +272,7 @@ static void wrap(void *lv, void *sc, void *nr)
 	unsigned long memcg = 0;
 
 	calls++;
+	atomic_inc(&inflight);
 	cur_lv = lv_touch(lv);
 	exact = (tp_seq != last_tp_seq);
 	if (exact) {
@@ -261,6 +292,7 @@ static void wrap(void *lv, void *sc, void *nr)
 		last_kref = kref;
 		if (exact && memcg) {
 			mi = mg_find(memcg);
+			if (mi >= 0) mi = mg_idx(mi);
 			if (mi >= 0) {
 				last_seq = *(mgseq + mi);
 				last_win = (last_seq > *(mgmin + mi)) ? (last_seq - *(mgmin + mi)) : 1;
@@ -342,6 +374,7 @@ static void wrap(void *lv, void *sc, void *nr)
 			y40 = (cur_lv >= 0) ? *(lvyoung + cur_lv) : 0;
 			c40 = (cur_lv >= 0) ? *(lvcold + cur_lv) : 0; }
 	}
+	atomic_dec(&inflight);
 }
 
 static int lv_for_memcg(unsigned long memcg)
@@ -462,7 +495,7 @@ static int patch_on(void)
 	u32 *tp;
 	int i;
 	if(patched) return 0;
-	if(!target||!do_patch) return -EINVAL;
+	if(!target||!do_patch||!mpatch) return -ENOENT;   /* stop_machine API required: nosync can tear a live entry */
 	orig0=*(volatile u32*)target;
 	tramp=(void*)((alloc_fn)0);
 	/* allocate trampoline */
@@ -488,11 +521,11 @@ static int patch_on(void)
 	{
 		u32 b=br(0,(unsigned long)wrap,(unsigned long)target);
 		if(!b) return -ERANGE;
-		if (mpatch) {
+		{
 			void *a[1]; u32 ins[1];
 			a[0]=(void*)target; ins[0]=b;
 			if (mpatch(a,ins,1)) return -EIO;
-		} else if (do_patch((void*)target,b)) return -EIO;
+		}
 	}
 	patched=1;
 	return 0;
@@ -519,11 +552,11 @@ static ssize_t k_read(struct file*f,char __user*buf,size_t len,loff_t*off)
 		n=0; for(i=0;i<MGN;i++) if(*(mgkey+i)) n++;
 		put(" mg=");putdec(n);
 		put(" mgattr=");putdec((long)mgattr_exact);put("/");putdec((long)mgattr_fb);
-		put(" seq=");putdec((long)last_seq);put(" win=");putdec((long)last_win);put(" min=");putdec((long)(last_mgi>=0?*(mgmin+last_mgi):0));put(" ttl=");putdec((long)last_ttl);
-		{int ri;put(" res=");for(ri=0;ri<4;ri++){if(ri)put(",");putdec((long)(last_mgi>=0?*(mgres[last_mgi]+ri):0));}}
-		put(" oldest=");putdec((long)(last_mgi>=0?*(mgres[last_mgi]+3):0));
+		put(" seq=");putdec((long)last_seq);put(" win=");putdec((long)last_win);put(" min=");putdec((long)(last_mgi>=0?*(mgmin+mg_idx(last_mgi)):0));put(" ttl=");putdec((long)last_ttl);
+		{int ri;put(" res=");for(ri=0;ri<4;ri++){if(ri)put(",");putdec((long)(last_mgi>=0?*(mgres[mg_idx(last_mgi)]+ri):0));}}
+		put(" oldest=");putdec((long)(last_mgi>=0?*(mgres[mg_idx(last_mgi)]+3):0));
 		put(" bloom=");putdec((long)bloom_set);put(",");putdec((long)bloom_hit);put(",");putdec((long)bloom_miss);put(",");putdec((long)bloom_rot);
-		put(" ttlfloor=");putdec((long)ttl_floor_hits);put(" minttl=");putdec((long)min_ttl_ms);
+		put(" ttlfloor=");putdec((long)ttl_floor_hits);put(" minttl=");putdec((long)min_ttl_ms);put(" oob=");putdec((long)oob_mg);put(",");putdec((long)oob_lv);
 		{int ai;put(" age=");for(ai=0;ai<4;ai++){if(ai)put(",");putdec((long)(last_mgi>=0?*(ev_age[last_mgi]+ai):0));}}
 		put(" folio=");putdec((long)folio_heads);
 		put(" dist_hist=");putdec((long)dist_hist[0]);put(",");putdec((long)dist_hist[1]);put(",");putdec((long)dist_hist[2]);put(",");putdec((long)dist_hist[3]);
@@ -548,6 +581,9 @@ static ssize_t k_write(struct file*f,const char __user*ubuf,size_t len,loff_t*pp
 	char tmp[8];long n;int rc;(void)f;
 	if(!k_swb)return -EIO;
 	n=k_swb(tmp,sizeof(tmp)-1,ppos,ubuf,len);if(n<0)return n;tmp[n]=0;
+	/* Fail closed: enabling a policy patches kernel text. Only an explicit
+	 * insmod ktramp.allow_patch=1 may do that; 0/1 (restore/detach) always work. */
+	if(tmp[0]!='0' && tmp[0]!='1' && !allow_patch) return -EPERM;
 	if (tmp[0] == 'a') { char *q=tmp+1; force_ao=0; while(*q>='0'&&*q<='9') force_ao=force_ao*10+(unsigned long)(*q++-'0'); if(force_ao>100) force_ao=100; force_aa=100; force_young=40; force_cold=60; policy_mode=2; policy_on=1; rc=patch_on(); if(!rc) tp_attach(); }
 	else if (tmp[0] == 'y') { char *q=tmp+1; force_young=0; while(*q>='0'&&*q<='9') force_young=force_young*10+(unsigned long)(*q++-'0'); if(force_young>100) force_young=100; force_cold=100-force_young; policy_mode=2; policy_on=1; rc=patch_on(); if(!rc) tp_attach(); }
 	else if (tmp[0] == 't') { char *q=tmp+1; force_d=0; while(*q>='0'&&*q<='9') force_d=force_d*10+(unsigned long)(*q++-'0'); policy_mode=2; policy_on=1; rc=patch_on(); if(!rc) tp_attach(); }
@@ -606,6 +642,13 @@ static void __exit kt_exit(void)
 {
 	tp_detach();
 	patch_off();
+	/* After the entry is restored no new caller can enter wrap; wait for the
+	 * in-flight ones before the module text is unmapped. */
+	{
+		int w = 0;
+		while (atomic_read(&inflight) && w < 200) { msleep(10); w++; }
+		if (atomic_read(&inflight)) pr_err("ktramp: inflight=%d at unload\n", atomic_read(&inflight));
+	}
 	if(ak_reg)unregister_kprobe(&akp);
 	if(ekp.pre_handler)unregister_kprobe(&ekp);
 	if(rkp.pre_handler)unregister_kprobe(&rkp);
