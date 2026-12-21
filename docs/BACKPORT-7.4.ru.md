@@ -130,3 +130,26 @@ Stage G (M5) добавляет адаптивный ttl (2..4 из thrash), 4-b
 | F-002, F-004–F-013 | inventory | **Подтверждено**: кода не приземлилось (grep пуст), `/sys/kernel/sched_ext` отсутствует. |
 
 Добавления после матрицы (2026-11-10): `kpaniclog` (panic-capture; raw-bio writetest на живом UFS даёт EIO — loader отключает цель, основной канал — forensic collector), единый модуль одной упаковкой (`tools/build_unified_module.sh`, вшитая база `bin/modules.manifest.tsv`), обязательные BTI landing pad в CFI-заглушках (`bti jc`; без них device panic `bad mode — BTI` при зелёном QEMU).
+
+
+## Модули приземлились 2026-12-21 (runtime observability tier)
+
+Полные собственные модули, собраны/QEMU-гейт/проверены на устройстве и
+вшиты в единую растущую базу (15 модулей в одном KernelSU-пакете). Это
+runtime-entry ярус: точные точки 5.10 + side-table учёт. Полный
+семантический бэкпорт (core-mm/sched/syscall-реализации) — source-port
+ярус и здесь не заявляется.
+
+| id | модуль | механизм (символы 5.10) | устройство (observed) |
+|---|---|---|---|
+| F-002 | `vma_track` | `do_mmap`, `do_munmap`, `__do_munmap`, `exit_mmap` | хуки 1/1/1/1; munmap считается через `__do_munmap` |
+| F-004 | `alloc_tag` | `__alloc_pages_nodemask`, `__free_pages`; 64-слотовый side-table по LR | allocs живьём (1.6M за минуты), unresolved=0 |
+| F-005 | `memcg_track` | `__mem_cgroup_charge`, `__mem_cgroup_try_charge_swap` | charge 4.1M, swap-charge 13491; uncharge unresolved (честно) |
+| F-006 | `sched_track` | `finish_task_switch`, `__schedule` | 6.2M/6.4M; sched_ext отсутствует (baseline) |
+| F-007 | `iouring_track` | `__arm64_sys_io_uring_enter/setup` | захуканы, хитов 0 (пользователей io_uring нет) |
+| F-008 | `lsm_track` | `security_*` + `selinux_*` | SELinux считает (829 / 21767); generic-копии холодные из-за LTO |
+| F-009 | `tcp_track` | `tcp_v4_connect`, `inet_csk_accept` | connects 139, accepts 130 |
+| F-011 | `syscall_track` | резолв 7.4-обёрток | io_uring_enter present; 7 штук absent=1 (честно) |
+
+F-010 (Rust), F-012 (drivers), F-013 (arm64) остаются **inventory**:
+это границы тулчейна/исходников, а не runtime-модули; заглушек под них нет.
