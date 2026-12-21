@@ -52,7 +52,7 @@ PASS ktramp Stage E gate
 ```
 
 Artifact: `ktramp.ko`, sha256
-`a66d5ba9817cb141799a438262df692ac0069c9e7eb21df03a7d2f2c31e99a32`.
+`9d85fdd4de843d612816a17588a3dc645ad18d17308cd16ccc74c9306ae4d840`.
 
 The wrapper is entered by genuine reclaim; the Stage E policy then makes a
 generation-tier decision: cold pages get the full scan (branch 7), a young

@@ -1,12 +1,11 @@
 #!/system/bin/sh
-# Load the per-target kbootstrap module. Never rmmod; rollback is reboot.
+# H2 Runtime Entry (unified): arm panic capture as early as possible.
+# Actual module loads happen in service.sh after boot_completed + ksud.
 MODDIR=${0%/*}
-KO="$MODDIR/bin/kbootstrap.ko"
-LOG="$MODDIR/load.log"
+export PATH="/data/data/com.termux/files/usr/bin:/system/bin:/system/xbin:$PATH"
 {
-  echo "$(date) post-fs-data"
-  [ -f "$KO" ] || { echo "missing $KO"; exit 0; }
-  insmod "$KO" 2>&1
-  echo "insmod_rc=$?"
-  [ -r /proc/kbootstrap ] && echo "proc=present" || echo "proc=absent"
-} >> "$LOG" 2>&1
+  echo "$(date '+%F %T') post-fs-data unified arm"
+  sh "$MODDIR/runtime-loader.sh" arm
+  echo "post-fs-data rc=$?"
+} >> "$MODDIR/runtime.log" 2>&1
+exit 0

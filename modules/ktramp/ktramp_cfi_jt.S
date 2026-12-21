@@ -38,6 +38,7 @@ __cfi_jt_cleanup_module:
     .global __cfi_check
     .type __cfi_check, %function
 __cfi_check:
+    bti jc
     ret
 
     .section .note.GNU-stack,"",%progbits

@@ -31,7 +31,7 @@ block. `tools/make_assets.py` reads it; `tools/check_versions.py` enforces it.
   "release": { "version": "1.5.0", "versionCode": 10, "date": "2026-11-11" },
   "modules": [
     { "name": "vmscan_hook", "version": "1.2.0", "status": "experimental",
-      "sha256": "afa10a62938ecf67453ddb120cfde81a622e64db0d002323cbc5402b16e83ee9",
+      "sha256": "11321f2583d8fc2947b82a8d8e8a2810c79271dfc81629ba8b27fbe588d60691",
       "gate": "tests/qemu_vmscan_hook_gate.sh",
       "dir": "modules/vmscan_hook" }
   ],

@@ -39,7 +39,7 @@ Offsets (verified by `scprobe`): `nr_to_reclaim 0x00`, bits `0x28`,
 ## Observed (QEMU, stock Image, 512 MiB, swapless)
 
 Gate: `tests/qemu_vmscan_hook_gate.sh`, module 1.1.0, sha256
-`afa10a62938ecf67453ddb120cfde81a622e64db0d002323cbc5402b16e83ee9`
+`11321f2583d8fc2947b82a8d8e8a2810c79271dfc81629ba8b27fbe588d60691`
 (built twice from the same profile; one byte string both times).
 
 ```
@@ -86,7 +86,7 @@ unit-tested, not QEMU-exercised. QEMU: `calls=88`, `scans=20791`,
 `<4 ttl`, `>=4 ttl` / never accessed) and rebuilds them oldest-first under
 `pgdat->lru_lock`, so the kernel scanner evicts the oldest generation first.
 
-QEMU (`tests/qemu_vmscan_hook_gate.sh`, sha `afa10a62…`):
+QEMU (`tests/qemu_vmscan_hook_gate.sh`, sha `11321f25…`):
 
 ```
 poll=18 pgscan=9045

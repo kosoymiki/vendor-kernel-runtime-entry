@@ -16,7 +16,7 @@
 - `Makefile` — pass `KB_CFI=1` for CFI kernels, `KB_CFI=0` otherwise.
 
 Artifact: `kbootstrap.ko` 1.0.0, sha256
-`065f520b1b562f55eef48a138a12d4df3c18d51357bcbacb39b46d1e9a33c593`, gated by
+`081ba368dce12069b43f412a6fccab9b9f64c65e6ddd225e4df22a1962facf29`, gated by
 `tests/qemu_payload_gate.sh` (CFI bridge, kallsyms resolution, raw payload,
 `/proc` surface).
 

@@ -10,7 +10,7 @@
       "name": "kbootstrap",
       "version": "1.0.0",
       "status": "stable probe",
-      "sha256": "065f520b1b562f55eef48a138a12d4df3c18d51357bcbacb39b46d1e9a33c593",
+      "sha256": "081ba368dce12069b43f412a6fccab9b9f64c65e6ddd225e4df22a1962facf29",
       "gate": "tests/qemu_payload_gate.sh",
       "note": "CFI bridge, kallsyms resolution, raw payload, /proc surface",
       "dir": "kernel"
@@ -19,7 +19,7 @@
       "name": "kpatch",
       "version": "1.0.2",
       "status": "probe",
-      "sha256": "c4f9a319feb6da9d8989bbdb15903bcb6ccce4c361c1fcd1edfc237dfe5ddf11",
+      "sha256": "e40315d53f0ed1dd66a826077667cabe629b52172b577eaf7584bb1c301dbae7",
       "gate": "tests/qemu_probe_gate.sh",
       "note": "save, patch, verify, restore of a syscall body",
       "dir": "modules/kpatch"
@@ -28,7 +28,7 @@
       "name": "ktramp",
       "version": "1.5.1",
       "status": "experimental",
-      "sha256": "a66d5ba9817cb141799a438262df692ac0069c9e7eb21df03a7d2f2c31e99a32",
+      "sha256": "9d85fdd4de843d612816a17588a3dc645ad18d17308cd16ccc74c9306ae4d840",
       "gate": "tests/qemu_ktramp_gate.sh",
       "note": "Stage K/L/M MGLRU parity + allow_patch opt-in (default 0) + gdb entry verification",
       "dir": "modules/ktramp",
@@ -40,7 +40,7 @@
       "name": "mglru_probe",
       "version": "1.0.6",
       "status": "experimental",
-      "sha256": "754d20b990bcd022e8766cbe79676eec847dcdfe50e05f99af660dcddf940ea4",
+      "sha256": "0dfe701ac76d0994abf02f4e97078dce33ac30b3afc7eb142217f4a347272c41",
       "gate": "tests/qemu_mglru_gate.sh",
       "note": "reclaim-path kprobes + real priority policy (offset 0x2b), prio counters, clean rmmod",
       "dir": "modules/mglru"
@@ -49,7 +49,7 @@
       "name": "vmscan_hook",
       "version": "1.5.0",
       "status": "experimental",
-      "sha256": "afa10a62938ecf67453ddb120cfde81a622e64db0d002323cbc5402b16e83ee9",
+      "sha256": "11321f2583d8fc2947b82a8d8e8a2810c79271dfc81629ba8b27fbe588d60691",
       "gate": "tests/qemu_vmscan_hook_gate.sh",
       "note": "custom shrink_lruvec + four-list sort + shrink_node_memcgs entry hook + allow_patch opt-in (default 0)",
       "dir": "modules/vmscan_hook"

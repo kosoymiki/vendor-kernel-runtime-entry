@@ -173,11 +173,11 @@ CFI-мост — самая интересная часть. `__cfi_check` не�
 
 | модуль | версия | статус | что доказывает | evidence |
 |---|---|---|---|---|
-| [`kbootstrap`](kernel/) | 1.0.0 | stable probe | CFI-мост, резолв kallsyms, raw payload, `/proc` | `payload_result=42` · `065f520b…` |
-| [`kpatch`](modules/kpatch/) | 1.0.2 | probe | save → `aarch64_insn_patch_text_nosync` → проверка → restore | `getpid 114 → 0 → 118` · `c4f9a319…` |
-| [`ktramp`](modules/ktramp/) | 1.5.1 | экспериментальный | Stage K/L/M: резидентная гистограмма поколений + `min_seq`/window-часы, bloom горячих страниц, ярусный скан поколений, порог `min_ttl` | `res`/`min`/`win`, `bloom=`, `ttlfloor=` live; гейты Stage-K и Stage-L/M · `a66d5ba9…` |
-| [`mglru_probe`](modules/mglru/) | 1.0.6 | экспериментальный | kprobe на reclaim path + реальная политика `scan_control.priority` (0x2b), чистый rmmod | `changed=11/11`, `gt0=11`, `pgscan=6071/2464` · `754d20b9…` |
-| [`vmscan_hook`](modules/vmscan_hook/) | 1.5.0 | экспериментальный | кастомный `shrink_lruvec`, четырёхсписковая сортировка, entry-хук `shrink_node_memcgs` (трамплин + priority boost) | `sn_calls=2`, `sn_boost=1`, `pgscan=2144`; sort `moved=9.3M` · `afa10a62…` |
+| [`kbootstrap`](kernel/) | 1.0.0 | stable probe | CFI-мост, резолв kallsyms, raw payload, `/proc` | `payload_result=42` · `081ba368…` |
+| [`kpatch`](modules/kpatch/) | 1.0.2 | probe | save → `aarch64_insn_patch_text_nosync` → проверка → restore | `getpid 114 → 0 → 118` · `e40315d5…` |
+| [`ktramp`](modules/ktramp/) | 1.5.1 | экспериментальный | Stage K/L/M: резидентная гистограмма поколений + `min_seq`/window-часы, bloom горячих страниц, ярусный скан поколений, порог `min_ttl` | `res`/`min`/`win`, `bloom=`, `ttlfloor=` live; гейты Stage-K и Stage-L/M · `9d85fdd4…` |
+| [`mglru_probe`](modules/mglru/) | 1.0.6 | экспериментальный | kprobe на reclaim path + реальная политика `scan_control.priority` (0x2b), чистый rmmod | `changed=11/11`, `gt0=11`, `pgscan=6071/2464` · `0dfe701a…` |
+| [`vmscan_hook`](modules/vmscan_hook/) | 1.5.0 | экспериментальный | кастомный `shrink_lruvec`, четырёхсписковая сортировка, entry-хук `shrink_node_memcgs` (трамплин + priority boost) | `sn_calls=2`, `sn_boost=1`, `pgscan=2144`; sort `moved=9.3M` · `11321f25…` |
 
 Смысл проекта — именно библиотека: каждый модуль собирается из этого дерева
 одним builder'ом, проходит QEMU-гейт и поставляется вместе со своим evidence.
@@ -225,7 +225,7 @@ KB_MODULE_SRC=$PWD/modules/ktramp KB_MODNAME=ktramp \
 ```
 ktramp.ko   entries=5  imports=4  crc_bad=0  not_exported=0
 OK ktramp: this_module=000400 init=0000000000000190 exit=00000000000003c0
-sha256 a66d5ba9817cb141799a438262df692ac0069c9e7eb21df03a7d2f2c31e99a32
+sha256 9d85fdd4de843d612816a17588a3dc645ad18d17308cd16ccc74c9306ae4d840
 ```
 
 ## Адаптация под своё устройство
@@ -252,11 +252,11 @@ tools/adapt_kernel.sh --profile profiles/my-device/profile.env --qemu
 
 | артефакт | sha256 | гейт |
 |---|---|---|
-| `kbootstrap.ko` | `065f520b1b562f55eef48a138a12d4df3c18d51357bcbacb39b46d1e9a33c593` | `tests/qemu_payload_gate.sh` |
-| `kpatch.ko` | `c4f9a319feb6da9d8989bbdb15903bcb6ccce4c361c1fcd1edfc237dfe5ddf11` | `tests/qemu_probe_gate.sh` |
-| `ktramp.ko` | `a66d5ba9817cb141799a438262df692ac0069c9e7eb21df03a7d2f2c31e99a32` | `tests/qemu_ktramp_gate.sh` |
-| `mglru_probe.ko` | `754d20b990bcd022e8766cbe79676eec847dcdfe50e05f99af660dcddf940ea4` | `tests/qemu_mglru_gate.sh` |
-| `vmscan_hook.ko` | `afa10a62938ecf67453ddb120cfde81a622e64db0d002323cbc5402b16e83ee9` | `tests/qemu_vmscan_hook_gate.sh` |
+| `kbootstrap.ko` | `081ba368dce12069b43f412a6fccab9b9f64c65e6ddd225e4df22a1962facf29` | `tests/qemu_payload_gate.sh` |
+| `kpatch.ko` | `e40315d53f0ed1dd66a826077667cabe629b52172b577eaf7584bb1c301dbae7` | `tests/qemu_probe_gate.sh` |
+| `ktramp.ko` | `9d85fdd4de843d612816a17588a3dc645ad18d17308cd16ccc74c9306ae4d840` | `tests/qemu_ktramp_gate.sh` |
+| `mglru_probe.ko` | `0dfe701ac76d0994abf02f4e97078dce33ac30b3afc7eb142217f4a347272c41` | `tests/qemu_mglru_gate.sh` |
+| `vmscan_hook.ko` | `11321f2583d8fc2947b82a8d8e8a2810c79271dfc81629ba8b27fbe588d60691` | `tests/qemu_vmscan_hook_gate.sh` |
 
 Измерено в QEMU на точном стоковом `Image` (`-smp 1`, `maxcpus=1`):
 

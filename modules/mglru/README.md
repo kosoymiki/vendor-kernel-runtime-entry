@@ -53,7 +53,7 @@ vs 6834, the opposite direction). The fixed-endpoint `delta/pre` metric lives in
   an `mk_reg` flag; the load/read/rmmod gate is green.
 
 Artifact: `mglru_probe.ko`, sha256
-`754d20b990bcd022e8766cbe79676eec847dcdfe50e05f99af660dcddf940ea4`.
+`0dfe701ac76d0994abf02f4e97078dce33ac30b3afc7eb142217f4a347272c41`.
 
 ## Safety
 

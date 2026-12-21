@@ -21,7 +21,7 @@ import sys
 
 FS_IOC_FIEMAP = 0xC020660B
 FIEMAP_HEADER = struct.Struct("<QQIIII")          # start,len,flags,mapped,count,reserved
-FIEMAP_EXTENT = struct.Struct("<QQQQQII")         # logical,physical,length,r64a,r64b,flags,res
+FIEMAP_EXTENT = struct.Struct("<QQQQQIIII")         # logical,physical,length,r64a,r64b,flags,reserved x3 (56 bytes)
 
 
 def block_device_of(path: str) -> str:
@@ -45,8 +45,9 @@ def block_device_of(path: str) -> str:
 def fiemap(path: str, max_extents: int = 64):
     fd = os.open(path, os.O_RDONLY)
     try:
+        length = os.fstat(fd).st_size
         buf = bytearray(FIEMAP_HEADER.size + FIEMAP_EXTENT.size * max_extents)
-        FIEMAP_HEADER.pack_into(buf, 0, 0, 0, 0, 0, max_extents, 0)
+        FIEMAP_HEADER.pack_into(buf, 0, 0, length, 0, 0, max_extents, 0)
         fcntl.ioctl(fd, FS_IOC_FIEMAP, buf, True)
         mapped = FIEMAP_HEADER.unpack_from(buf, 0)[3]
         out = []
@@ -77,6 +78,16 @@ def main() -> int:
     fd = os.open(args.file, os.O_RDWR)
     try:
         os.posix_fallocate(fd, 0, size)
+        # Written extents, not unwritten preallocations: f2fs FIEMAP reports
+        # phys=0 for unwritten/compressed-cluster blocks, which would point
+        # the raw panic writer at sector 0. Zero-fill forces real extents.
+        zeros = b"\0" * 1048576
+        remaining = size
+        os.lseek(fd, 0, os.SEEK_SET)
+        while remaining > 0:
+            n = min(remaining, len(zeros))
+            os.write(fd, zeros[:n])
+            remaining -= n
         os.fsync(fd)
     finally:
         os.close(fd)

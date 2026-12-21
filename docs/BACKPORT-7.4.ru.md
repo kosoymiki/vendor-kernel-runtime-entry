@@ -117,3 +117,16 @@ Stage G (M5) добавляет адаптивный ttl (2..4 из thrash), 4-b
 совместимости (CFI, MODVERSIONS, vermagic, reloc init/exit, SMP-safe патчинг) —
 и есть смысл `kbootstrap` + `kpatch` + `ktramp`. Gap-list ниже — про точность
 модели, а не про отсутствие точки входа.
+
+
+## Перепроверка 2026-12-21 (устройство)
+
+Сверено с текущим кодом и живым RMX3709 (`5.10.236-android12-9-o-g74d132f4467a`):
+
+| id | утверждение матрицы | перепроверка (observed 2026-12-21) |
+|---|---|---|
+| F-001 MGLRU | Stage G runtime | **Заменено**: Stage K/L/M parity (`ktramp` 1.5.1, `vmscan_hook` 1.5.0). Нативного `/sys/kernel/mm/lru_gen` по-прежнему нет; side-table подход в силе. A10 на device-сборке: `calls=105`, `oob=0,0`. |
+| F-003 DAMON | native | **Подтверждено**: `CONFIG_DAMON_RECLAIM=y`, параметры `/sys/module/damon_reclaim/` на месте. |
+| F-002, F-004–F-013 | inventory | **Подтверждено**: кода не приземлилось (grep пуст), `/sys/kernel/sched_ext` отсутствует. |
+
+Добавления после матрицы (2026-11-10): `kpaniclog` (panic-capture; raw-bio writetest на живом UFS даёт EIO — loader отключает цель, основной канал — forensic collector), единый модуль одной упаковкой (`tools/build_unified_module.sh`, вшитая база `bin/modules.manifest.tsv`), обязательные BTI landing pad в CFI-заглушках (`bti jc`; без них device panic `bad mode — BTI` при зелёном QEMU).

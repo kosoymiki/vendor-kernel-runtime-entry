@@ -1,19 +1,25 @@
 #!/system/bin/sh
-# Status only. The module is intentionally not unloaded at runtime.
+# H2 Runtime Entry (unified): wait for boot + ksud, then load the embedded
+# growing base in manifest order. kpaniclog is armed first by the loader.
 MODDIR=${0%/*}
-LOG="$MODDIR/service.log"
+export PATH="/data/data/com.termux/files/usr/bin:/system/bin:/system/xbin:$PATH"
+LOG="$MODDIR/runtime.log"
 {
-  echo "$(date) service"
-  i=0
-  while [ "$i" -lt 30 ]; do
-    [ -r /proc/kbootstrap ] && break
-    sleep 1
-    i=$((i + 1))
+  echo "===== unified service $(date '+%F %T') ====="
+  n=0
+  while [ "$(getprop sys.boot_completed 2>/dev/null)" != "1" ]; do
+    [ "$n" -ge 180 ] && { echo "boot_completed timeout"; exit 1; }
+    sleep 2; n=$((n+2))
   done
-  if [ -r /proc/kbootstrap ]; then
-    echo "proc=present"
-    cat /proc/kbootstrap
-  else
-    echo "proc=absent (check load.log/dmesg)"
-  fi
+  n=0
+  while [ ! -x /data/adb/ksud ]; do
+    [ "$n" -ge 120 ] && { echo "ksud timeout"; exit 1; }
+    sleep 2; n=$((n+2))
+  done
+  sh "$MODDIR/runtime-loader.sh" load
+  rc=$?
+  echo "unified load rc=$rc"
+  sh "$MODDIR/runtime-loader.sh" status
+  echo "===== unified service done rc=$rc ====="
+  exit "$rc"
 } >> "$LOG" 2>&1

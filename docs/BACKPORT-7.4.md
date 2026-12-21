@@ -66,7 +66,7 @@ when the vendor path is absent.)
 
 | id | feature | 7.4 source | 5.10 target | mechanism | tier | status |
 |---|---|---|---|---|---|---|
-| F-001 | MGLRU | `mm/vmscan.c` (`lru_gen*`, 216 refs), `mm/workingset.c`, `Documentation/admin-guide/mm/multigen_lru.rst` | `mm/vmscan.c`, `mm/workingset.c`, lruvec/page fields | A: kprobe observability; B: policy hooks; C: trampolines; side table for generation state | T1 | **Stage G — M5 runtime (`ktramp` 1.3.0, `vmscan_hook` 1.0.0)** |
+| F-001 | MGLRU | `mm/vmscan.c` (`lru_gen*`, 216 refs), `mm/workingset.c`, `Documentation/admin-guide/mm/multigen_lru.rst` | `mm/vmscan.c`, `mm/workingset.c`, lruvec/page fields | A: kprobe observability; B: policy hooks; C: trampolines; side table for generation state | T1 | **Stage K/L/M parity (`ktramp` 1.5.1, `vmscan_hook` 1.5.0); device-live 2026-12-21** |
 | F-002 | VMA rework | `mm/vma.c` (3,715 L), `mm/mmap.c` | `mm/mmap.c`, `mm/memory.c` | source/trampolines; high risk | T1 | inventory |
 | F-003 | DAMON | `mm/damon/core.c` (4,311 L) | `CONFIG_DAMON=y`, `DAMON_PADDR=y`, `DAMON_RECLAIM=y`; no `DAMON_SYSFS` | native, not administrable; no backport needed | T1 | **native (observed)** |
 | F-004 | alloc_tag | `mm/alloc_tag.c` (1,367 L) | `mm/` | source/module; page_ext | T1 | inventory |
@@ -146,3 +146,29 @@ histogram with branches 8/9, and `vmscan_hook` — a module replacement of
 The compatibility layer (CFI, MODVERSIONS, vermagic, init/exit relocations,
 SMP-safe patching) is the point of `kbootstrap` + `kpatch` + `ktramp`. The gap
 list below is about fidelity, not about a missing entry point.
+
+
+## Recheck 2026-12-21 (device-live)
+
+Re-verified against current code and the live RMX3709 (kernel
+`5.10.236-android12-9-o-g74d132f4467a`, all runtime-entry modules loaded):
+
+| id | matrix claim | recheck (observed 2026-12-21) |
+|---|---|---|
+| F-001 MGLRU | Stage G runtime | **Superseded**: Stage K/L/M parity shipped (`ktramp` 1.5.1, `vmscan_hook` 1.5.0, `mglru_probe` 1.0.6). Native `/sys/kernel/mm/lru_gen` still absent — side-table runtime approach stands. A10 probe on device build: `calls=105`, `oob=0,0`, branch 9. |
+| F-003 DAMON | native | **Confirmed**: `CONFIG_DAMON_RECLAIM=y`, `/sys/module/damon_reclaim/parameters` present with `kdamond_pid`. No backport needed. |
+| F-002, F-004–F-013 | inventory | **Confirmed**: no landed code in `kernel/`+`modules/` for VMA rework, alloc_tag, memcontrol-v1, sched_ext, io_uring, Landlock, TCP-AO, Rust, new syscalls, drivers, arm64 features. Live: `/sys/kernel/sched_ext` absent. |
+
+Additions since this matrix was written (2026-11-10):
+
+- **`kpaniclog`** — kmsg_dump panic capture to pre-pinned extents. QEMU gate
+  passes, but on live UFS its raw-bio writetest returns EIO; the unified
+  loader writetests and unconfigures it on failure. Primary panic channel
+  remains the userspace forensic collector + OEM `SYSTEM_LAST_KMSG.txt`.
+- **Unified single-module packaging** — `tools/build_unified_module.sh`
+  embeds every built `.ko` + generated manifest/library into one KernelSU
+  module (`bin/modules.manifest.tsv`); the loader arms kpaniclog first and
+  loads in manifest order via `ksud insmod`, patch activation opt-in only.
+- **BTI landing pads are mandatory on hardware** — a bare `ret` `__cfi_check`
+  stub caused a `bad mode` BTI panic on device while QEMU TCG passed.
+  All CFI stubs now start with `bti jc`. QEMU-green is not hardware-green.
