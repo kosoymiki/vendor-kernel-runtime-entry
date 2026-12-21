@@ -1,0 +1,82 @@
+# Changelog
+
+All notable changes to **H2 Runtime Entry** (vendor-kernel-runtime-entry) are
+recorded here. The current release is always the only one on the GitHub
+**Releases** tab; older release objects are pruned automatically when a new
+release is published (git tags are kept). Detailed per-release notes are
+generated from `versions.json` by `tools/release_notes.py`.
+
+## v2.1.0 — 2026-12-21 — unified 20-module base, deep 7.4 entry points, SMP-first gates
+
+**Package:** `module.zip` with **20 modules** in one KernelSU module + manifest +
+library index. All 20 built from source with the vendor CFI/ABI adaptation.
+
+### New modules (deep 7.4 entry points — inert by default, `/proc` activated)
+
+| F row | module | entry point | what it does |
+|---|---|---|---|
+| F-002 | `vma_wrap` | kretprobe `do_mmap` | shadow VMA ring (64 slots, per-slot seqlock), entry args + return; `allow_patch=1` + write `1` attaches |
+| F-003 | `damon_ctl` | `/proc/damon_ctl` | drives native `damon_reclaim` sysfs (`min_age`, `aggr_interval`, `enabled`) via `filp_open`/`kernel_write` |
+| F-006 | `sched_policy` | kprobe `finish_task_switch` (`prev`=x0) | 8-slot task-ref ring + self-polling delayed work → `set_user_nice`; timer via the CFI jump-table stub `delayed_work_timer_fn.cfi_jt` |
+| F-008 | `landlock_mod` | kretprobe `security_file_open` + `selinux_file_open` | return override to `-EACCES` for one target comm outside a boundary-aware allowlist; `/proc/landlock_mod` always exempt |
+| F-011 | `cachestat_mod` | `/proc/cachestat_mod` | `pagecache_get_page` + `PageUptodate/PageDirty/PageWriteback` range accounting (slot 451 is out of the 449-entry table — honest boundary) |
+
+### New modules (observability trackers and panic capture)
+
+- `vma_track` — VMA lifecycle counters (`do_mmap`, `do_munmap`, `__do_munmap`, `exit_mmap`)
+- `alloc_tag` — `__alloc_pages_nodemask`/`__free_pages` caller-LR slots + per-order histogram
+- `memcg_track` — `__mem_cgroup_charge`, `__mem_cgroup_try_charge_swap` counters (`mem_cgroup_uncharge` absent, honest)
+- `sched_track` — `finish_task_switch` / `__schedule` counters (sched_ext baseline)
+- `lsm_track` — `security_*` + `selinux_*` file-open / inode-permission counters
+- `tcp_track` — `tcp_v4_connect`, `inet_csk_accept`, `tcp_v4_do_rcv` counters (`tcp_md5_hash` absent, honest)
+- `iouring_track` — `__arm64_sys_io_uring_enter/setup` counters (args read from the user pt_regs)
+- `syscall_track` — 7.4 syscall wrapper presence + hits (present/absent honest)
+- `kpaniclog` — `kmsg_dump` panic/oops capture to pre-pinned block extents, raw-bio writetest guard, armed first by the loader
+
+### Code review fixes (root causes)
+
+- **D1** `sched_policy`: `prev` read from `regs[1]` instead of `regs[0]` (vendor `finish_task_switch(prev)` puts `prev` in `x0`); fixed, same in `sched_track`.
+- **D2/D18** `sched_policy`: `set_user_nice()` in an rq-locked handler → task-ref ring + workqueue; then `schedule_work()` under the rq lock (deadlock `wake_up_worker → try_to_wake_up → task_rq_lock`) → self-polling `delayed_work`, handler only pushes to the ring.
+- **D20** CFI canonical jump tables: kernel callback pointers supplied by a module (timer `delayed_work_timer_fn`) must use `<fn>.cfi_jt` — raw function address panics with `CFI failure`; fixed via `kln("delayed_work_timer_fn.cfi_jt")`.
+- **D5/D6/D19** `landlock_mod`: kretprobe (not kprobe `post_handler`) for return-value override; spinlock-coherent policy; boundary-aware prefix match; `current->fs` guard; control-file exemption; `enforce 1` parsing.
+- **D7/D16** `cachestat_mod`: `Page*` accessors instead of raw flags word; `pagecache_get_page` (the inline `find_get_page` is absent from kallsyms); `nr<=65536`; overflow-safe parsing.
+- **D8** `vma_wrap`: atomic slot claim + per-slot seqlock; mutex on attach/detach.
+- **D9** `ktramp`: unregister only probes that were actually registered (`ek_reg/rk_reg`).
+- **D10** `ktramp`/`vmscan_hook`/`kpatch`: SMP text-patch guard `allow_smp=0` (refuse when `num_online_cpus() > 1`).
+- **D17** all 17 proc-write handlers returned the trimmed length instead of the original count → busybox `full_write` retry corrupted parsing (`sh: write error: Invalid argument`); now return `(ssize_t)len` and reject overlong lines.
+- **D11–D15** atomic counters in `mglru_probe`/`vmscan_hook`; mutex-serialised proc reads in 8 trackers; local read buffer in `kpaniclog`; watcher false-positive patterns fixed (`oops:` matched `ramoops:`, `tombstone` matched `tombstoned`); compiler warnings at zero; `ll_read` stack frame < 2048.
+- **Tooling:** unified builder with fingerprint cache + mold fallback; loader health-poll instead of fixed sleep; manifest-driven `status`.
+
+### New gates and debug harness
+
+- `tests/qemu_smp_stress_gate.sh` + `tests/stress_guest.c` — 4 vCPU MTTCG gate: forked mmap/munmap/open/read/sched_yield stressor + busy-sh loops, crash-signature scan; **19/19 modules PASS**; caught five real defects before any device run.
+- `tests/device_deep_test.sh` — one module per call, synced breadcrumb on disk (last completed step survives a freeze).
+- `tests/run_qemu_gates.sh` — probe + SMP stress gates for every module.
+- `tools/audit_hook_safety.mjs` — static hook-safety lint (atomic-context APIs, post_handler return override, raw page flags, SMP patch guard, d_path fs guard, shared read buffers, ABI register): `files=21 violations=0`.
+- Release automation: `tools/release_notes.py` (this page's source), `tools/release_prune.sh` + `.github/workflows/release.yml` (auto-prune old releases on publish).
+
+### Verified
+
+- QEMU: 20/20 probe gates PASS; 19/19 SMP stress gates PASS; ktramp Stage E (cold `calls=91`, `y80` branch 6, `t5` branch 1 100%, `a80` branch 8, `a10` branch 9, `ref` branch 2, restore/unload clean); `vmscan_hook` gate (`calls=89 scans=18903 moved=9374640 ttl_ms=20000 pgscan=8424`); `shrink_node_memcgs` gate (`sn_calls=3 sn_boost=1 pgscan=2208`); stack gate (`ktramp calls=88 policy_applied=88`, `vmscan calls=88 scans=20666 moved=9206296`).
+- Device (boot `72a72194`, RMX3709, no hang): 18/18 one-module tests PASS — `vma_wrap wraps=1793`; `sched_policy applies=15`; `landlock_mod allowed=55 denied=21`; `damon_ctl min_age 60000000` applied+restored; `cachestat_mod present=8 uptodate=8`; `alloc_tag allocs 18227→97581`; `tcp_track rcvs 2→27`; 6 trackers hooks=1; `ktramp/vmscan_hook/kpatch` SMP patch refused; `mglru_probe`/`kpaniclog` OK.
+- Install: `/data/adb/modules/h2-runtime-entry` = 20-module unified build; `runtime-loader.sh load` → `all healthy`; deep entries inert by default (`attached=0`, `enforce=0`, `enabled=0`).
+- Docs: README EN/RU fully refreshed (20-module tables, evidence, roadmap, versions, docs), all 20 module READMEs rewritten, `docs/CODE-REVIEW-20261221.md` (+ RU), `docs/ENTRYPOINTS.md/.ru.md`, `docs/RELEASE.md`, `docs/VMSSCAN-HOOK.md/.ru.md`, `docs/BACKPORT-7.4.md/.ru.md`; **11 generated infographics** (new `deep-modules.svg`, 20-card `library.svg` grid, refreshed matrix/roadmap/evidence).
+
+## Earlier releases (history; release objects pruned automatically)
+
+- **v2.0.1** — safety: `allow_patch` opt-in (default 0), stop_machine-only text patching, in-flight drain before unload, gdb entry-verification gate.
+- **v2.0.0** — MGLRU Stage K/L/M functional parity: generation clock (`min_seq`/window), hot-page bloom filter, tiered generation scan, `min_ttl` floor.
+- **v1.9.0** — MGLRU Stage K: per-memcg resident generation histogram, `min_seq`/window clock.
+- **v1.8.0** — Stage J: `shrink_node_memcgs` entry hook (copied-prologue trampoline, priority boost).
+- **v1.7.0** — Stage I: generation sort over all four evictable lists, folio head normalization, THP runtime-disabled evidence.
+- **v1.6.0** — Stage H: generation-bucket sort of inactive lists (oldest-first).
+- **v1.5.0** — `vmscan_hook` 1.1.0 young-page rotation (`moved`, `ttl_ms`), rebuild-identical `.ko`.
+- **v1.4.0** — stack gate: `ktramp` policy + `vmscan_hook` custom `shrink_lruvec` compose under real reclaim.
+- **v1.3.0** — MGLRU Stage G (M5): adaptive ttl, eviction-age branches 8/9, `vmscan_hook`.
+- **v1.2.0** — MGLRU Stage F (M4 subset): per-memcg scan-epoch clock `seq`/`win`, window-scaled refault threshold.
+- **v1.1.0** — MGLRU Stage E: generation-tier young/cold policy, shadow refault distance, `delta/pre` gate.
+- **v1.0.4** — `mglru_probe` mode 5 priority policy, A/B reclaim gate.
+- **v1.0.3** — `ktramp` full-function trampoline, real-reclaim gate, SVG infographics, README overhaul.
+- **v1.0.2** — `kpatch` text-patch probe, `mglru_probe` Stage A/B, entry matrix.
+- **v1.0.1** — bilingual docs, full adaptation and CVE-patching chains.
+- **v1.0.0** — vendor-ABI LKM, CFI bridge, payload bus, KernelSU package.

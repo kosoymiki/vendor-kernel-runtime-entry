@@ -34,8 +34,7 @@
 <text x="64" y="104" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="30" fill="#e8eefb" font-weight="800">From runtime entry to real feature backports</text>
 <text x="64" y="132" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="13" fill="#8fa3bf" font-weight="400">Each stage is gated on QEMU evidence; no stage is claimed before it is measured.</text>
 <path d="M96 258 H1184" stroke="#22314e" stroke-width="3"/>
-<path d="M96 258 H660" stroke="#34d399" stroke-width="3"/>
-<path d="M660 258 H900" stroke="#fbbf24" stroke-width="3"/>
+<path d="M96 258 H1010" stroke="#34d399" stroke-width="3"/>
 <circle cx="120" cy="258" r="13" fill="#070b16" stroke="#34d399" stroke-width="3"/>
 <circle cx="120" cy="258" r="5" fill="#34d399"/>
 <text x="120" y="226" font-family="'JetBrains Mono','SFMono-Regular',ui-monospace,Menlo,Consolas,monospace" font-size="12" fill="#34d399" font-weight="700" text-anchor="middle">M0</text>
@@ -57,27 +56,27 @@
 <text x="560" y="320" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="11" fill="#8fa3bf" font-weight="400" text-anchor="middle">get_scan_count replaced,</text>
 <text x="560" y="335" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="11" fill="#8fa3bf" font-weight="400" text-anchor="middle">426 calls, restore</text>
 <text x="560" y="372" font-family="'JetBrains Mono','SFMono-Regular',ui-monospace,Menlo,Consolas,monospace" font-size="10.5" fill="#34d399" font-weight="600" text-anchor="middle">done</text>
-<circle cx="790" cy="258" r="13" fill="#070b16" stroke="#fbbf24" stroke-width="3"/>
-<circle cx="790" cy="258" r="5" fill="#fbbf24"/>
-<text x="790" y="226" font-family="'JetBrains Mono','SFMono-Regular',ui-monospace,Menlo,Consolas,monospace" font-size="12" fill="#fbbf24" font-weight="700" text-anchor="middle">M3</text>
-<text x="790" y="300" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="14.5" fill="#e8eefb" font-weight="700" text-anchor="middle">Policy hooks</text>
-<text x="790" y="320" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="11" fill="#8fa3bf" font-weight="400" text-anchor="middle">reclaim policy modes,</text>
-<text x="790" y="335" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="11" fill="#8fa3bf" font-weight="400" text-anchor="middle">generation side table</text>
-<text x="790" y="372" font-family="'JetBrains Mono','SFMono-Regular',ui-monospace,Menlo,Consolas,monospace" font-size="10.5" fill="#fbbf24" font-weight="600" text-anchor="middle">in progress</text>
-<circle cx="1010" cy="258" r="13" fill="#070b16" stroke="#64748b" stroke-width="3"/>
-<circle cx="1010" cy="258" r="5" fill="#64748b"/>
-<text x="1010" y="226" font-family="'JetBrains Mono','SFMono-Regular',ui-monospace,Menlo,Consolas,monospace" font-size="12" fill="#64748b" font-weight="700" text-anchor="middle">M4</text>
-<text x="1010" y="300" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="14.5" fill="#e8eefb" font-weight="700" text-anchor="middle">7.4 backport</text>
-<text x="1010" y="320" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="11" fill="#8fa3bf" font-weight="400" text-anchor="middle">vmscan functions,</text>
-<text x="1010" y="335" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="11" fill="#8fa3bf" font-weight="400" text-anchor="middle">folio/workingset</text>
-<text x="1010" y="372" font-family="'JetBrains Mono','SFMono-Regular',ui-monospace,Menlo,Consolas,monospace" font-size="10.5" fill="#64748b" font-weight="600" text-anchor="middle">next</text>
-<circle cx="1200" cy="258" r="13" fill="#070b16" stroke="#64748b" stroke-width="3"/>
-<circle cx="1200" cy="258" r="5" fill="#64748b"/>
-<text x="1200" y="226" font-family="'JetBrains Mono','SFMono-Regular',ui-monospace,Menlo,Consolas,monospace" font-size="12" fill="#64748b" font-weight="700" text-anchor="middle">M5</text>
-<text x="1200" y="300" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="14.5" fill="#e8eefb" font-weight="700" text-anchor="middle">Parity</text>
-<text x="1200" y="320" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="11" fill="#8fa3bf" font-weight="400" text-anchor="middle">benchmarks + gap</text>
-<text x="1200" y="335" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="11" fill="#8fa3bf" font-weight="400" text-anchor="middle">report</text>
-<text x="1200" y="372" font-family="'JetBrains Mono','SFMono-Regular',ui-monospace,Menlo,Consolas,monospace" font-size="10.5" fill="#64748b" font-weight="600" text-anchor="middle">planned</text>
+<circle cx="790" cy="258" r="13" fill="#070b16" stroke="#34d399" stroke-width="3"/>
+<circle cx="790" cy="258" r="5" fill="#34d399"/>
+<text x="790" y="226" font-family="'JetBrains Mono','SFMono-Regular',ui-monospace,Menlo,Consolas,monospace" font-size="12" fill="#34d399" font-weight="700" text-anchor="middle">M3</text>
+<text x="790" y="300" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="14.5" fill="#e8eefb" font-weight="700" text-anchor="middle">MGLRU policy</text>
+<text x="790" y="320" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="11" fill="#8fa3bf" font-weight="400" text-anchor="middle">generation clock, bloom,</text>
+<text x="790" y="335" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="11" fill="#8fa3bf" font-weight="400" text-anchor="middle">min_ttl, custom vmscan</text>
+<text x="790" y="372" font-family="'JetBrains Mono','SFMono-Regular',ui-monospace,Menlo,Consolas,monospace" font-size="10.5" fill="#34d399" font-weight="600" text-anchor="middle">done</text>
+<circle cx="1010" cy="258" r="13" fill="#070b16" stroke="#34d399" stroke-width="3"/>
+<circle cx="1010" cy="258" r="5" fill="#34d399"/>
+<text x="1010" y="226" font-family="'JetBrains Mono','SFMono-Regular',ui-monospace,Menlo,Consolas,monospace" font-size="12" fill="#34d399" font-weight="700" text-anchor="middle">M4</text>
+<text x="1010" y="300" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="14.5" fill="#e8eefb" font-weight="700" text-anchor="middle">Deep 7.4 entries</text>
+<text x="1010" y="320" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="11" fill="#8fa3bf" font-weight="400" text-anchor="middle">vma_wrap, sched_policy,</text>
+<text x="1010" y="335" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="11" fill="#8fa3bf" font-weight="400" text-anchor="middle">landlock, damon, cachestat</text>
+<text x="1010" y="372" font-family="'JetBrains Mono','SFMono-Regular',ui-monospace,Menlo,Consolas,monospace" font-size="10.5" fill="#34d399" font-weight="600" text-anchor="middle">done</text>
+<circle cx="1200" cy="258" r="13" fill="#070b16" stroke="#fbbf24" stroke-width="3"/>
+<circle cx="1200" cy="258" r="5" fill="#fbbf24"/>
+<text x="1200" y="226" font-family="'JetBrains Mono','SFMono-Regular',ui-monospace,Menlo,Consolas,monospace" font-size="12" fill="#fbbf24" font-weight="700" text-anchor="middle">M5</text>
+<text x="1200" y="300" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="14.5" fill="#e8eefb" font-weight="700" text-anchor="middle">Full parity</text>
+<text x="1200" y="320" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="11" fill="#8fa3bf" font-weight="400" text-anchor="middle">semantic source port,</text>
+<text x="1200" y="335" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="11" fill="#8fa3bf" font-weight="400" text-anchor="middle">benchmarks + gap report</text>
+<text x="1200" y="372" font-family="'JetBrains Mono','SFMono-Regular',ui-monospace,Menlo,Consolas,monospace" font-size="10.5" fill="#fbbf24" font-weight="600" text-anchor="middle">in progress</text>
 <rect x="64" y="398" width="1152" height="44" rx="12" fill="#0b1424" stroke="#1e2b45" stroke-width="1"/>
-<text x="84" y="425" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="12.5" fill="#c9d7ea" font-weight="400">Hard rule: a probe is not a backport. Stage M3/M4 land only with QEMU behavior evidence and an explicit gap list.</text>
+<text x="84" y="425" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="12.5" fill="#c9d7ea" font-weight="400">Hard rule: a runtime entry is not a semantic backport. M4 deep entries landed with QEMU SMP stress + device evidence and an explicit gap list.</text>
 </svg>

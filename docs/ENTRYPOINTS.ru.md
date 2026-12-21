@@ -13,6 +13,9 @@ stock Image; это не обещание для любого ядра.
 | raw payload | `module_alloc` + `set_memory_x` + flush | **доказано** | исполнение доверенного AArch64 | `payload_result=42` |
 | kallsyms via kprobe | `KPROBES`, kallsyms | **доказано** | `kallsyms_lookup_name`, module_alloc, set_memory_x, sys_call_table | `/proc/kbootstrap` |
 | procfs/sysfs | `proc_create`/params | **доказано** | status/control | `/proc/kbootstrap`, `/proc/kpatch`, `/proc/mglru_probe` |
+| kretprobe return override | `KPROBES=y` | **доказано** | entry хранит аргументы, return-handler читает/правит `x0` | `landlock_mod` LSM allowlist (устройство `allowed=55 denied=21`) |
+| CFI canonical jump-table stub | `CONFIG_CFI_CLANG` | **доказано** | kernel-callback указатели из модуля — через `<fn>.cfi_jt` | `sched_policy` `delayed_work_timer_fn.cfi_jt` (QEMU SMP `applies=142`) |
+| SMP stress gate | QEMU MTTCG | **доказано** | 4 vCPU форк-стрессор mmap/open/sched + скан crash-сигнатур | 19/19 модулей PASS; поймал 5 дефектов в ревью 2026-12-21 |
 | BPF | `BPF_SYSCALL/EVENTS/JIT` | **только observe** | tracing; verifier | config; не arbitrary code |
 | ftrace function tracer | `FUNCTION_TRACER/DYNAMIC_FTRACE` | **закрыто** | — | config отсутствует |
 | livepatch | `LIVEPATCH` | **закрыто** | — | config отсутствует |
@@ -117,3 +120,29 @@ shadow-refault distance, young/cold-тиринг. Это всё ещё не по
 
 Оставшаяся работа для 7.4 — **сама реализация** и ABI-маппинг, а не механизм
 загрузки.
+
+## Глубокие точки входа 7.4 и override возврата (2026-12-21)
+
+Runtime-entry покрывает пять «глубоких» F-строк. Каждый модуль инертен по умолчанию и
+активируется только через свой `/proc`-интерфейс; полное ревью —
+[`CODE-REVIEW-20261221.ru.md`](CODE-REVIEW-20261221.ru.md).
+
+| F-строка | модуль | точка входа | механизм | проверено |
+|---|---|---|---|---|
+| F-002 | `vma_wrap` | kretprobe `do_mmap` | аргументы входа + возврат в 64-слотовое shadow-кольцо (seqlock на слот) | QEMU SMP PASS; устройство `wraps=1793` |
+| F-003 | `damon_ctl` | `/proc/damon_ctl` | штатные sysfs-параметры `damon_reclaim` через `filp_open`/`kernel_write` | устройство `min_age 60000000` применён+восстановлен, `writes_ok=3` |
+| F-006 | `sched_policy` | kprobe `finish_task_switch` (`prev`=x0) | кольцо task-ref (8) + self-polling `delayed_work` → `set_user_nice`; таймер через `delayed_work_timer_fn.cfi_jt` | QEMU SMP `applies=142`; устройство `applies=15` |
+| F-008 | `landlock_mod` | kretprobe `security_file_open` + `selinux_file_open` | override возврата в `-EACCES` для target comm вне boundary-aware allowlist; `/proc/landlock_mod` exempt | устройство `allowed=55 denied=21`, scoped-sh deny |
+| F-011 | `cachestat_mod` | `/proc/cachestat_mod` | учёт диапазона через `pagecache_get_page` + `PageUptodate/PageDirty/PageWriteback` (слот 451 вне таблицы — честно) | устройство `present=8 uptodate=8` |
+
+Override возврата возможен только через **kretprobe**: kprobe `post_handler` на входе
+функции выполняется после первой инструкции и видит аргументы (`x0` = `struct file *`),
+а не return value. Kernel-callback указатели из модуля (например, функция таймера)
+должны указывать на CFI canonical jump-table стаб `<fn>.cfi_jt`, а не на реальный адрес —
+иначе call site ядра падает с `CFI failure` (документировано в вендорном
+`__queue_delayed_work`).
+
+Тулинг гейтов, добавленный с глубокими модулями: `tests/qemu_smp_stress_gate.sh` (4 vCPU
+MTTCG, `tests/stress_guest.c`), `tests/device_deep_test.sh` (один модуль за вызов с
+синхронизируемым breadcrumb), `tests/run_qemu_gates.sh`, `tools/audit_hook_safety.mjs`
+(статический линтер hook-безопасности; `files=21 violations=0`).

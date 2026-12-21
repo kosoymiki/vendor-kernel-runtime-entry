@@ -197,3 +197,39 @@ is not claimed here.
 F-010 (Rust for Linux), F-012 (drivers) and F-013 (arm64 features) stay
 **inventory**: they are toolchain/source-port boundaries, not runtime
 modules, and no stub modules are shipped for them.
+
+
+## Deep entry points — second wave (2026-12-21, reviewed and re-verified)
+
+Five deep modules give the runtime entry for the F rows that were still at
+"inventory". Each is inert by default and becomes active only through its
+/proc surface. Full review, findings and incident localization:
+[`CODE-REVIEW-20261221.md`](CODE-REVIEW-20261221.md).
+
+| id | module | entry point | mechanism | default state |
+|---|---|---|---|---|
+| F-002 | `vma_wrap` | kretprobe `do_mmap` (entry args + return) | 64-slot shadow VMA ring, per-slot seqlock, atomic slot claim | detached (`allow_patch=1` + write `1` attaches) |
+| F-003 | `damon_ctl` | `/proc/damon_ctl` | drives native `/sys/module/damon_reclaim/parameters/*` via `filp_open`/`kernel_write` | writes only when the operator writes a command |
+| F-006 | `sched_policy` | kprobe `finish_task_switch` (`prev` = x0) | 8-slot task-ref ring; self-polling `delayed_work` (20 ms) applies `set_user_nice` in process context; timer via `delayed_work_timer_fn.cfi_jt` | disabled (`policy` write enables) |
+| F-008 | `landlock_mod` | kretprobe `security_file_open` + `selinux_file_open` | return-value override to `-EACCES` for one target comm outside a boundary-aware prefix allowlist; `/proc/landlock_mod` always exempt | `enforce=0`, no target |
+| F-011 | `cachestat_mod` | `/proc/cachestat_mod` | `pagecache_get_page` + `PageUptodate`/`PageDirty`/`PageWriteback` range accounting (7.4 slot 451 is out of the 449-entry table — honest boundary) | query-only |
+
+Verification (2026-12-21, observed):
+- QEMU vendor Image: 20/20 probe gates PASS; 19/19 SMP stress gates PASS
+  (4 vCPU MTTCG, forked mmap/munmap/open/sched stressor + busy sh loops).
+- Device (RMX3709, boot `72a72194`, 18/18 one-module tests PASS, no hang):
+  `vma_wrap` wraps=1793; `sched_policy` applies=15; `landlock_mod` allowed=55
+  denied=21 (scoped sh denied, control file exempt); `damon_ctl` min_age
+  applied+restored; `cachestat_mod` present=8 uptodate=8.
+- Defects found and fixed during the review (all root-caused, see review doc):
+  ABI arg register (`finish_task_switch(prev)` is x0), workqueue defer instead
+  of `set_user_nice` in the handler, no `schedule_work` under the rq lock
+  (self-polling delayed work), CFI canonical-jump-table stub for
+  `delayed_work_timer_fn`, kretprobe (not kprobe post_handler) for return
+  override, 17 proc-write handlers return the original count, `pagecache_get_page`
+  instead of inline `find_get_page`, SMP guard (`allow_smp=0`) on text-patch
+  probes, spinlock-coherent policy snapshots, mutex-serialized proc reads.
+
+Tests added: `tests/qemu_smp_stress_gate.sh`, `tests/stress_guest.c`,
+`tests/device_deep_test.sh`, `tests/run_qemu_gates.sh`,
+`tools/audit_hook_safety.mjs` (static hook-safety linter, 0 violations).

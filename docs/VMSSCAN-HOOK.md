@@ -121,26 +121,26 @@ list oldest-first. The kernel scanner takes from the head, so the oldest
 generation is evicted first — MGLRU's ordering on the real lists, without
 `lru_gen` structures.
 
-QEMU (`tests/qemu_vmscan_hook_gate.sh`, module sha `11321f25…`):
+QEMU (`tests/qemu_vmscan_hook_gate.sh`, module sha `255771ed…`):
 
 ```
-poll=18 pgscan=9045
-vmscan_hook ... hooked=1 calls=89 scans=19583 moved=8908715
-              buckets=5743,865,0,8902107 ttl_ms=20000
+poll=41 pgscan=8424
+vmscan_hook ... hooked=1 calls=89 scans=18903 moved=9374640
+              buckets=11981,1810,4038,9356811 ttl_ms=20000
 restore_rc=0 ... rmmod_rc=0 proc_gone module_gone
 ```
 
 `moved` is large because the sort runs on every `shrink_lruvec` call; the
-bucket split shows the hot pages (5743+865) at the tail and old/never-accessed
-pages (8902107) at the head.
+bucket split shows the hot pages (11981+1810) at the tail and old/never-accessed
+pages (9356811) at the head.
 
 ## Stage I — sort over all four evictable lists
 
 The sort now covers `LRU_INACTIVE_ANON`, `LRU_ACTIVE_ANON`,
 `LRU_INACTIVE_FILE`, `LRU_ACTIVE_FILE`, so old active pages are demoted first
 by `shrink_active_list`, and the file/anon inactive heads carry the oldest
-generation. QEMU (`sha 11321f25…`): `calls=89`, `scans=19424`,
-`moved=9366762`, `buckets=14095,2891,1954,9347822`, `pgscan_file=8961`,
+generation. QEMU (`sha 255771ed…`): `calls=89`, `scans=18903`,
+`moved=9374640`, `buckets=11981,1810,4038,9356811`, `pgscan_file=8424`,
 restore/unload clean.
 
 Folio note (r2-proven): `enabled_store()` is a four-instruction stub in the
@@ -161,12 +161,17 @@ CHP/THP init is enabled, with the normalization unit-tested.
 A second target: `shrink_node_memcgs` (`0xffffffea8be3abdc`) is patched with a
 copied-prologue trampoline (7 instructions, branch back to `target+28`); the
 wrapper counts calls and, in boost mode, writes `sc->priority` (`0x2b`) to 0
-before calling the original. QEMU (`sha 11321f25…`): `sn_hooked=1`,
-`sn_calls=2`, `sn_boost=1`, `pgscan_file=2144`; restore `sn_hooked 1→0`,
+before calling the original. QEMU (`sha 255771ed…`): `sn_hooked=1`,
+`sn_calls=3`, `sn_boost=1`, `pgscan_file=2208`; restore `sn_hooked 1→0`,
 `rmmod_rc=0`, `proc_gone`, `module_gone`. This is the per-node/memcg scan
 interception point; per-memcg policy data comes from the vendor tracepoint.
 
 ## Limits (honest)
+
+- **SMP guard:** text patching is refused when `num_online_cpus() > 1` unless
+  `allow_smp=1` is passed at load; `allow_patch=0` (default) refuses every enable
+  write (restore/off always work). Counters are atomic and the proc read buffer is
+  mutex-serialised.
 
 - The loop is intentionally simplified: it does not replicate vmscan's
   proportional anon/file adjustment, `blk_start_plug`, or the `scan_adjusted`

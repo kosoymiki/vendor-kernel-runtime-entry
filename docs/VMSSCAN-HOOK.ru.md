@@ -123,26 +123,26 @@ vh_off=0 kt_off=0 vh_rm=0 kt_rm=0 vh_gone kt_gone vh_mod_gone kt_mod_gone
 первым вытесняется самое старое поколение — порядок MGLRU на реальных списках,
 без структур `lru_gen`.
 
-QEMU (`tests/qemu_vmscan_hook_gate.sh`, модуль sha `11321f25…`):
+QEMU (`tests/qemu_vmscan_hook_gate.sh`, модуль sha `255771ed…`):
 
 ```
-poll=18 pgscan=9045
-vmscan_hook ... hooked=1 calls=89 scans=19583 moved=8908715
-              buckets=5743,865,0,8902107 ttl_ms=20000
+poll=41 pgscan=8424
+vmscan_hook ... hooked=1 calls=89 scans=18903 moved=9374640
+              buckets=11981,1810,4038,9356811 ttl_ms=20000
 restore_rc=0 ... rmmod_rc=0 proc_gone module_gone
 ```
 
 `moved` велик, потому что сортировка идёт на каждом вызове `shrink_lruvec`;
-распределение по bucket'ам показывает горячие страницы (5743+865) в хвосте, а
-старые/без доступа (8902107) — в голове.
+распределение по bucket'ам показывает горячие страницы (11981+1810) в хвосте, а
+старые/без доступа (9356811) — в голове.
 
 ## Stage I — сортировка всех четырёх evictable-списков
 
 Сортировка теперь покрывает `LRU_INACTIVE_ANON`, `LRU_ACTIVE_ANON`,
 `LRU_INACTIVE_FILE`, `LRU_ACTIVE_FILE`: старые active-страницы первыми
 демотируются `shrink_active_list`, а головы inactive-списков несут самое
-старое поколение. QEMU (`sha 11321f25…`): `calls=89`, `scans=19424`,
-`moved=9366762`, `buckets=14095,2891,1954,9347822`, `pgscan_file=8961`,
+старое поколение. QEMU (`sha 255771ed…`): `calls=89`, `scans=18903`,
+`moved=9374640`, `buckets=11981,1810,4038,9356811`, `pgscan_file=8424`,
 restore/unload чистые.
 
 Folio-замечание (доказано r2): `enabled_store()` в стоковом Image — заглушка
@@ -164,12 +164,16 @@ sysfs-переключатель THP изменить нельзя. Vendor-пу�
 Вторая цель: `shrink_node_memcgs` (`0xffffffea8be3abdc`) патчится
 трамплином с копированием пролога (7 инструкций, ветвление назад на
 `target+28`); обёртка считает вызовы и в boost-режиме пишет `sc->priority`
-(`0x2b`) в 0 перед вызовом оригинала. QEMU (`sha 11321f25…`): `sn_hooked=1`,
-`sn_calls=2`, `sn_boost=1`, `pgscan_file=2144`; restore `sn_hooked 1→0`,
+(`0x2b`) в 0 перед вызовом оригинала. QEMU (`sha 255771ed…`): `sn_hooked=1`,
+`sn_calls=3`, `sn_boost=1`, `pgscan_file=2208`; restore `sn_hooked 1→0`,
 `rmmod_rc=0`, `proc_gone`, `module_gone`. Это точка перехвата скана
 per-node/memcg; данные per-memcg — из vendor-tracepoint.
 
 ## Ограничения (честно)
+
+- **SMP-guard:** text patch отклоняется при `num_online_cpus() > 1`, если при загрузке
+  не передан `allow_smp=1`; `allow_patch=0` (по умолчанию) отклоняет любые enable-записи
+  (restore/off работают всегда). Счётчики атомарные, read-буфер под mutex.
 
 - Цикл намеренно упрощён: нет пропорциональной балансировки anon/file,
   `blk_start_plug` и эвристики `scan_adjusted`. `reclaimed` в readback — дельта

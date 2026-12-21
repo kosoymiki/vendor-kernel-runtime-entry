@@ -153,3 +153,39 @@ runtime-entry ярус: точные точки 5.10 + side-table учёт. По
 
 F-010 (Rust), F-012 (drivers), F-013 (arm64) остаются **inventory**:
 это границы тулчейна/исходников, а не runtime-модули; заглушек под них нет.
+
+
+## Глубокие точки входа — вторая волна (2026-12-21, ревью и перепроверка)
+
+Пять глубоких модулей дают runtime-entry для F-строк, которые были ещё в
+«inventory». Каждый инертен по умолчанию и активируется только через свой
+/proc-интерфейс. Полное ревью, находки и локализация зависаний:
+[`CODE-REVIEW-20261221.md`](CODE-REVIEW-20261221.md).
+
+| id | модуль | точка входа | механизм | состояние по умолчанию |
+|---|---|---|---|---|
+| F-002 | `vma_wrap` | kretprobe `do_mmap` (аргументы входа + возврат) | 64-слотовое shadow-кольцо VMA, seqlock на слот, атомарный захват слота | отсоединён (`allow_patch=1` + запись `1` подключает) |
+| F-003 | `damon_ctl` | `/proc/damon_ctl` | управляет штатными `/sys/module/damon_reclaim/parameters/*` через `filp_open`/`kernel_write` | пишет только по команде оператора |
+| F-006 | `sched_policy` | kprobe `finish_task_switch` (`prev` = x0) | кольцо task-ref (8 слотов); self-polling `delayed_work` (20 мс) применяет `set_user_nice` в process-context; таймер через `delayed_work_timer_fn.cfi_jt` | выключен (включает запись `policy`) |
+| F-008 | `landlock_mod` | kretprobe `security_file_open` + `selinux_file_open` | override возврата в `-EACCES` для одного target comm вне boundary-aware allowlist префиксов; `/proc/landlock_mod` всегда exempt | `enforce=0`, target не задан |
+| F-011 | `cachestat_mod` | `/proc/cachestat_mod` | учёт диапазона через `pagecache_get_page` + `PageUptodate`/`PageDirty`/`PageWriteback` (слот 451 вне таблицы из 449 записей — честная граница) | только запросы |
+
+Проверка (2026-12-21, observed):
+- QEMU вендорный Image: 20/20 probe-гейтов PASS; 19/19 SMP stress-гейтов PASS
+  (4 vCPU MTTCG, форк-стрессор mmap/munmap/open/sched + busy-sh циклы).
+- Устройство (RMX3709, boot `72a72194`, 18/18 поштучных тестов PASS, без зависаний):
+  `vma_wrap` wraps=1793; `sched_policy` applies=15; `landlock_mod` allowed=55
+  denied=21 (scoped sh denied, control-файл exempt); `damon_ctl` min_age
+  применён+восстановлен; `cachestat_mod` present=8 uptodate=8.
+- Дефекты, найденные и исправленные в ревью (все с корневой причиной, см. отчёт):
+  регистр ABI-аргумента (`finish_task_switch(prev)` — x0), workqueue вместо
+  `set_user_nice` в хендлере, никакого `schedule_work` под rq-lock (self-polling
+  delayed work), CFI canonical-jump-table стаб для `delayed_work_timer_fn`,
+  kretprobe (а не kprobe post_handler) для override возврата, 17 proc-write
+  хендлеров возвращают исходный count, `pagecache_get_page` вместо inline
+  `find_get_page`, SMP-guard (`allow_smp=0`) для text-patch проб, спинлок-снапшоты
+  политики, mutex-сериализация proc-чтения.
+
+Добавлены тесты: `tests/qemu_smp_stress_gate.sh`, `tests/stress_guest.c`,
+`tests/device_deep_test.sh`, `tests/run_qemu_gates.sh`,
+`tools/audit_hook_safety.mjs` (статический чекер hook-безопасности, 0 нарушений).
