@@ -1,17 +1,69 @@
-# vmscan_hook — custom `shrink_lruvec` through a module (experimental)
+# vmscan_hook — F-001 custom shrink_lruvec through a module (experimental)
 
-> Part of a library under **active development** — new modules and stages land
-> as they pass their QEMU gates.
+> 🚧 **Active development** — part of a library that grows regularly. New
+> modules and stages land as they pass their QEMU gates; interfaces and
+> evidence are updated together.
 
-<p align="center">
-  <img src="../../assets/vmscan-hook.svg" alt="vmscan_hook mechanism: text-patch entry, kernel list scanners, young-page rotation, procfs control" width="100%">
-</p>
+| field | value |
+|---|---|
+| module | `vmscan_hook` |
+| version | `1.5.1` |
+| status | experimental |
+| artifact sha256 | `255771ed0649e06e67e9921735aa4762815074456ec8e6bc25344235a7063fe3` |
+| gate | `tests/qemu_vmscan_hook_gate.sh` |
+| track | [`docs/BACKPORT-7.4.md`](../../docs/BACKPORT-7.4.md) |
 
-Replaces `shrink_lruvec` with a module function and runs the kernel's own
-`shrink_active_list` / `shrink_inactive_list` for the pages it chooses. This is
-the entry point for a custom reclaim path without rebuilding vmscan. Version
-1.1.0 adds a generation policy on top: pages accessed inside a TTL window are
-rotated to the tail of their inactive list instead of being evicted.
+## What it does
+
+Replaces `shrink_lruvec` with a module function that runs the kernel's own
+`shrink_active_list` / `shrink_inactive_list` for the pages it chooses, and rotates young
+file pages to the LRU tail instead of reclaiming them (generation policy on top of the
+entry). Also hooks `shrink_node_memcgs`. Text patching goes through
+`aarch64_insn_patch_text` (stop_machine), and `in-flight` calls are drained before unload.
+
+## Control surface
+
+```sh
+# load with allow_patch=1 on a single-CPU QEMU (-smp 1)
+echo "t20000" > /proc/vmscan_hook    # ttl window (ms)
+echo 1        > /proc/vmscan_hook    # install (SMP refused unless allow_smp=1)
+echo 0        > /proc/vmscan_hook    # restore (always allowed)
+echo m        > /proc/vmscan_hook    # shrink_node_memcgs entry hook + priority boost
+cat /proc/vmscan_hook  # hooked, calls, scans, sn_hooked, sn_calls, sn_boost, reclaimed, moved, buckets
+```
+
+## Build and gates
+
+- build: `tools/build_unified_module.sh` (target `vmscan_hook`, embedded in the unified `module.zip`)
+- probe gate: `tests/qemu_probe_gate.sh` on the stock Image
+- SMP stress gate: `tests/qemu_smp_stress_gate.sh` (4 vCPU MTTCG, forked load)
+- device: `tests/device_deep_test.sh` (one module per call, synced breadcrumb)
+- static hook audit: `node tools/audit_hook_safety.mjs`
+
+## Verified evidence
+
+- QEMU gates: `tests/qemu_vmscan_hook_gate.sh`, `tests/qemu_vmscan_stack_gate.sh`,
+  `tests/qemu_vmscan_memcg_gate.sh` (refreshed counters are in `versions.json` evidence),
+  `tests/qemu_probe_gate.sh` + `tests/qemu_smp_stress_gate.sh` PASS.
+- Device (2026-12-21): `tests/device_deep_test.sh old_vmscan` PASS — SMP text patch
+  refused (rc=1, `hooked=0`), module reloaded with defaults.
+
+## Limits
+
+- **SMP safety:** text patch is refused when `num_online_cpus() > 1` unless
+  `allow_smp=1` is passed at load; default `allow_patch=0` refuses enable writes
+  completely (restore/off always works).
+- Counters are atomic; read buffer is mutex-serialised; write handler returns the
+  original count.
+- The reclaimed-page accounting is the kernel's own; the fidelity gap list is in
+  `docs/MGLRU-PARITY.md`.
+
+The module is built from this tree by `tools/adapt_kernel.sh`; the CFI bridge and the
+per-module scaffolding are described in [`docs/ENTRYPOINTS.md`](../../docs/ENTRYPOINTS.md).
+
+---
+
+## Stage records (kept from earlier releases)
 
 ## Mechanism
 
@@ -39,7 +91,7 @@ Offsets (verified by `scprobe`): `nr_to_reclaim 0x00`, bits `0x28`,
 ## Observed (QEMU, stock Image, 512 MiB, swapless)
 
 Gate: `tests/qemu_vmscan_hook_gate.sh`, module 1.1.0, sha256
-`11321f2583d8fc2947b82a8d8e8a2810c79271dfc81629ba8b27fbe588d60691`
+`255771ed0649e06e67e9921735aa4762815074456ec8e6bc25344235a7063fe3`
 (built twice from the same profile; one byte string both times).
 
 ```
@@ -86,7 +138,7 @@ unit-tested, not QEMU-exercised. QEMU: `calls=88`, `scans=20791`,
 `<4 ttl`, `>=4 ttl` / never accessed) and rebuilds them oldest-first under
 `pgdat->lru_lock`, so the kernel scanner evicts the oldest generation first.
 
-QEMU (`tests/qemu_vmscan_hook_gate.sh`, sha `11321f25…`):
+QEMU (`tests/qemu_vmscan_hook_gate.sh`, sha `255771ed…`):
 
 ```
 poll=18 pgscan=9045

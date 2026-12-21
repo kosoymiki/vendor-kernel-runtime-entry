@@ -13,6 +13,7 @@
 #include <linux/proc_fs.h>
 #include <linux/uaccess.h>
 #include <linux/kprobes.h>
+#include <linux/mutex.h>
 #include <linux/atomic.h>
 
 typedef unsigned long (*kallsyms_fn)(const char *);
@@ -37,6 +38,7 @@ static struct kprobe kp_file, kp_ino, kp_sf, kp_si;
 
 static char kbuf[512];
 static char *kp, *kend = kbuf + sizeof(kbuf) - 1;
+static DEFINE_MUTEX(kbuf_lock);
 static void putc(char c) { if (kp < kend) *kp++ = c; *kp = 0; }
 static void put(const char *s) { while (*s) putc(*s++); }
 static void puthex(unsigned long v)
@@ -101,6 +103,7 @@ static int reg_one(struct kprobe *kp, const char *sym, kprobe_pre_handler_t h)
 static ssize_t l_read(struct file *f, char __user *buf, size_t len, loff_t *off)
 {
 	(void)f;
+	mutex_lock(&kbuf_lock);
 	kp = kbuf;
 	put("lsm_track file_open="); putdec((long)atomic_long_read(&c_file_open));
 	put(" inode_permission="); putdec((long)atomic_long_read(&c_ino_perm));
@@ -113,8 +116,12 @@ static ssize_t l_read(struct file *f, char __user *buf, size_t len, loff_t *off)
 	put(" selfile="); putdec(reg_sf);
 	put(" selino="); putdec(reg_si);
 	put("\nwrite 0=reset counters\n");
-	if (!k_srb) return -EIO;
-	return k_srb(buf, len, off, kbuf, (size_t)(kp - kbuf));
+	if (!k_srb) { mutex_unlock(&kbuf_lock); return -EIO; }
+	{
+		long ret = k_srb(buf, len, off, kbuf, (size_t)(kp - kbuf));
+		mutex_unlock(&kbuf_lock);
+		return ret;
+	}
 }
 
 static ssize_t l_write(struct file *f, const char __user *ubuf, size_t len, loff_t *pp)
@@ -123,14 +130,15 @@ static ssize_t l_write(struct file *f, const char __user *ubuf, size_t len, loff
 	(void)f;
 	if (!k_swb) return -EIO;
 	n = k_swb(tmp, sizeof(tmp) - 1, pp, ubuf, len);
-	if (n < 0) return n;
+	if (n < 0) return (ssize_t)len;
+	if ((size_t)n < (size_t)len) return -EINVAL; /* overlong proc write line */
 	tmp[n] = 0;
 	if (tmp[0] == '0') {
 		atomic_long_set(&c_file_open, 0);
 		atomic_long_set(&c_ino_perm, 0);
 		last_file = last_inode = last_mask = 0;
 	}
-	return n;
+	return (ssize_t)len;
 }
 
 static const struct proc_ops l_pops = { .proc_read = l_read, .proc_write = l_write };

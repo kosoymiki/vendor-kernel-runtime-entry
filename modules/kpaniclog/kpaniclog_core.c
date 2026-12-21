@@ -161,10 +161,10 @@ static void kplog_dump(struct kmsg_dumper *dumper, enum kmsg_dump_reason reason)
 		h->reason, h->len, kplog_last_err, h->seq);
 }
 
-static char kplog_text[1024];
 
 static ssize_t kplog_read(struct file *file, char __user *ubuf, size_t len, loff_t *ppos)
 {
+	char kplog_text[1024];
 	int n = 0, i;
 
 	(void)file;
@@ -196,8 +196,6 @@ static ssize_t kplog_write(struct file *file, const char __user *ubuf,
 	char tmp[160];
 	char *p;
 	unsigned int maj, min;
-	unsigned long long start;
-	unsigned int sectors;
 	int rc = 0;
 
 	if (len >= sizeof(tmp))

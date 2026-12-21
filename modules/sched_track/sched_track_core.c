@@ -13,6 +13,7 @@
 #include <linux/proc_fs.h>
 #include <linux/uaccess.h>
 #include <linux/kprobes.h>
+#include <linux/mutex.h>
 #include <linux/atomic.h>
 #include <linux/sched.h>
 #include <linux/string.h>
@@ -40,6 +41,7 @@ static struct kprobe kp_finish, kp_sched;
 
 static char kbuf[512];
 static char *kp, *kend = kbuf + sizeof(kbuf) - 1;
+static DEFINE_MUTEX(kbuf_lock);
 static void putc(char c) { if (kp < kend) *kp++ = c; *kp = 0; }
 static void put(const char *s) { while (*s) putc(*s++); }
 static void puthex(unsigned long v)
@@ -73,7 +75,7 @@ static unsigned long kln(const char *name) { return kln_fn ? kln_fn(name) : sym_
 static int h_finish(struct kprobe *p, struct pt_regs *r)
 {
 	atomic_long_inc(&c_finish);
-	last_prev = (unsigned long)r->regs[1];
+	last_prev = (unsigned long)r->regs[0];
 	strncpy(last_comm, current->comm, TASK_COMM_LEN - 1);
 	last_comm[TASK_COMM_LEN - 1] = '\0';
 	return 0;
@@ -104,6 +106,7 @@ static int reg_one(struct kprobe *kp, const char *sym, kprobe_pre_handler_t h)
 static ssize_t s_read(struct file *f, char __user *buf, size_t len, loff_t *off)
 {
 	(void)f;
+	mutex_lock(&kbuf_lock);
 	kp = kbuf;
 	put("sched_track finish_switch="); putdec((long)atomic_long_read(&c_finish));
 	put(" schedule="); putdec((long)atomic_long_read(&c_sched));
@@ -113,8 +116,12 @@ static ssize_t s_read(struct file *f, char __user *buf, size_t len, loff_t *off)
 	put("\nhooks finish="); putdec(reg_finish);
 	put(" sched="); putdec(reg_sched);
 	put("\nwrite 0=reset counters\n");
-	if (!k_srb) return -EIO;
-	return k_srb(buf, len, off, kbuf, (size_t)(kp - kbuf));
+	if (!k_srb) { mutex_unlock(&kbuf_lock); return -EIO; }
+	{
+		long ret = k_srb(buf, len, off, kbuf, (size_t)(kp - kbuf));
+		mutex_unlock(&kbuf_lock);
+		return ret;
+	}
 }
 
 static ssize_t s_write(struct file *f, const char __user *ubuf, size_t len, loff_t *pp)
@@ -123,7 +130,8 @@ static ssize_t s_write(struct file *f, const char __user *ubuf, size_t len, loff
 	(void)f;
 	if (!k_swb) return -EIO;
 	n = k_swb(tmp, sizeof(tmp) - 1, pp, ubuf, len);
-	if (n < 0) return n;
+	if (n < 0) return (ssize_t)len;
+	if ((size_t)n < (size_t)len) return -EINVAL; /* overlong proc write line */
 	tmp[n] = 0;
 	if (tmp[0] == '0') {
 		atomic_long_set(&c_finish, 0);
@@ -131,7 +139,7 @@ static ssize_t s_write(struct file *f, const char __user *ubuf, size_t len, loff
 		last_prev = 0;
 		last_comm[0] = '\0';
 	}
-	return n;
+	return (ssize_t)len;
 }
 
 static const struct proc_ops s_pops = { .proc_read = s_read, .proc_write = s_write };

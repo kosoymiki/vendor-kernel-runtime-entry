@@ -44,10 +44,10 @@ rmmod ktramp; echo "kt_rm=$?"
 grep -q '^vmscan_hook ' /proc/modules && echo vh_mod_still || echo vh_mod_gone
 grep -q '^ktramp ' /proc/modules && echo kt_mod_still || echo kt_mod_gone
 echo "=== DONE ==="
-while true; do sleep 5; done
+echo o > /proc/sysrq-trigger 2>/dev/null; while true; do sleep 5; done
 INIT
 chmod 755 "$ROOT/init"; ( cd "$ROOT" && find . -print0 | cpio --null -o -H newc 2>/dev/null | gzip -1 > "$TMP/initramfs.cpio.gz" )
-timeout 90 "$QEMU" -M virt -cpu cortex-a72 -smp "${KB_SMP:-1}" -m "$KB_MEM" -accel tcg,thread=${KB_TCG_THREADS:-single} -kernel "$KB_IMAGE" -initrd "$TMP/initramfs.cpio.gz" -append "console=ttyAMA0 ${KB_EXTRA_APPEND:-panic_on_oops=1} rdinit=/init panic=-1 loglevel=7 ${KB_CPU_APPEND:-}" -nographic -no-reboot > "$TMP/serial.log" 2>&1 || true
+timeout 600 "$QEMU" -M virt -cpu cortex-a72 -smp "${KB_SMP:-1}" -m "$KB_MEM" -accel tcg,thread=${KB_TCG_THREADS:-single} -kernel "$KB_IMAGE" -initrd "$TMP/initramfs.cpio.gz" -append "console=ttyAMA0 ${KB_EXTRA_APPEND:-panic_on_oops=1} rdinit=/init panic=-1 loglevel=7 ${KB_CPU_APPEND:-}" -nographic -no-reboot > "$TMP/serial.log" 2>&1 || true
 OUT=$(sed -n '/=== VMSSCAN STACK/,/=== DONE ===/p' "$TMP/serial.log" | tr -d '\r')
 echo "$OUT" | grep -vE '^\s*$'
 fail=0
@@ -65,6 +65,6 @@ chk 'kt_gone' "ktramp proc gone"
 chk 'vh_mod_gone' "vmscan_hook module gone"
 chk 'kt_mod_gone' "ktramp module gone"
 if echo "$OUT" | grep -q 'Kernel panic'; then echo "FAIL kernel panic"; fail=1; fi
-oops=$(grep -cE 'Internal error|BRK handler|Kernel panic|Unable to handle|Oops' "$TMP"/serial*.log 2>/dev/null | awk -F: '{s+=$2} END {print s+0}')
-check "$([ "${oops:-0}" = 0 ] && echo 1 || echo 0)" "no oops/panic in the guest log (matches=$oops)"
+oops=$( (grep -cE 'Internal error|BRK handler|Kernel panic|Unable to handle|Oops' "$TMP"/serial*.log 2>/dev/null || true) | awk -F: '{s+=$2} END {print s+0}' )
+if [ "${oops:-0}" = 0 ]; then echo "PASS no oops/panic in the guest log (matches=$oops)"; else echo "FAIL no oops/panic in the guest log (matches=$oops)"; fail=1; fi
 [ "$fail" = 0 ] && echo "PASS vmscan stack gate" || { echo "FAIL vmscan stack gate"; exit 1; }

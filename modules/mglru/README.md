@@ -1,12 +1,65 @@
-# mglru_probe — reclaim-path probe with a priority policy (experimental)
+# mglru_probe — F-001 reclaim-path probe with a priority policy (experimental)
 
 > 🚧 **Active development** — part of a library that grows regularly. New
-> modules, stages and target profiles land as they pass their QEMU gates;
-> interfaces and evidence are updated together.
+> modules and stages land as they pass their QEMU gates; interfaces and
+> evidence are updated together.
 
-This is a **probe**, not full MGLRU. It registers kprobes on the 5.10 reclaim
-path, exposes counters through `/proc/mglru_probe`, and can apply a policy at
-`shrink_node` entry.
+| field | value |
+|---|---|
+| module | `mglru_probe` |
+| version | `1.0.7` |
+| status | experimental |
+| artifact sha256 | `ddfcff85f8307be55d2194f81cc1cd5e69e9649da08a502cf4a4fbb7815537eb` |
+| gate | `tests/qemu_mglru_gate.sh` |
+| track | [`docs/BACKPORT-7.4.md`](../../docs/BACKPORT-7.4.md) |
+
+## What it does
+
+Stage A observability on the 5.10 reclaim path: kprobes on `shrink_node`,
+`shrink_node_memcgs`, `get_scan_count`, `page_referenced`, `shrink_slab`,
+`do_try_to_free_pages` plus a `mark_page_accessed` kprobe feeding a 1024-entry page
+generation side table. Stage B policy: write `1` anon-light, `2` file-light, `3`
+aggressive, `4` generation-aware, `5` priority policy to `/proc/mglru_probe`. Mode 5
+writes `scan_control.priority` (offset `0x2b`) to `0` at `shrink_node` entry and counts
+entries (`phits`) and real changes (`changed`).
+
+## Control surface
+
+```sh
+cat /proc/mglru_probe      # policy_mode, changed/phits/gt0/zero, acc, hooks + counters
+echo 5 > /proc/mglru_probe # priority policy (0 = off)
+```
+
+## Build and gates
+
+- build: `tools/build_unified_module.sh` (target `mglru_probe`, embedded in the unified `module.zip`)
+- probe gate: `tests/qemu_probe_gate.sh` on the stock Image
+- SMP stress gate: `tests/qemu_smp_stress_gate.sh` (4 vCPU MTTCG, forked load)
+- device: `tests/device_deep_test.sh` (one module per call, synced breadcrumb)
+- static hook audit: `node tools/audit_hook_safety.mjs`
+
+## Verified evidence
+
+- QEMU probe gate (`tests/qemu_mglru_gate.sh`) PASS (mode 0: `get_scan_count=109`,
+  `pgscan_file=6071`; mode 5: `get_scan_count=11`, `pgscan_file=2464`, `changed=11/11`,
+  `gt0=11`, `zero=11`).
+- QEMU SMP stress gate PASS; device reload PASS (`tests/device_deep_test.sh old_mglru`:
+  counters readable, hooks reg=1, `acc=4599`).
+- 2.1.0 changes: SMP-safe atomic counters (`hits[]`, policy counters, `accesses`),
+  `WRITE_ONCE(policy_mode)`, mutex-serialised proc read, write handler returns the
+  original count.
+
+## Limits
+
+- A probe with a priority policy, not full MGLRU: 5.10 has no `gen_lru` fields; the
+  side-table runtime approach stands (see `docs/MGLRU-PARITY.md`).
+
+The module is built from this tree by `tools/adapt_kernel.sh`; the CFI bridge and the
+per-module scaffolding are described in [`docs/ENTRYPOINTS.md`](../../docs/ENTRYPOINTS.md).
+
+---
+
+## Stage records (kept from earlier releases)
 
 ## What it does
 
@@ -53,7 +106,7 @@ vs 6834, the opposite direction). The fixed-endpoint `delta/pre` metric lives in
   an `mk_reg` flag; the load/read/rmmod gate is green.
 
 Artifact: `mglru_probe.ko`, sha256
-`0dfe701ac76d0994abf02f4e97078dce33ac30b3afc7eb142217f4a347272c41`.
+`ddfcff85f8307be55d2194f81cc1cd5e69e9649da08a502cf4a4fbb7815537eb`.
 
 ## Safety
 

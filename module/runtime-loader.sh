@@ -56,8 +56,14 @@ load_one() {
   fi
   log "load $name ko=$ko params=$params"
   insmod_any "$ko" "$params" >> "$LOG" 2>&1; rc=$?
-  sleep 1
-  if ! health_ok "$name" "$proc"; then
+  # Poll for health instead of a fixed 1 s sleep: 10 x 0.2 s bounded wait.
+  tries=0; healthy=0
+  while [ "$tries" -lt 10 ]; do
+    if health_ok "$name" "$proc"; then healthy=1; break; fi
+    sleep 0.2 2>/dev/null || sleep 1
+    tries=$((tries+1))
+  done
+  if [ "$healthy" != 1 ]; then
     log "FAIL $name: not healthy after insmod rc=$rc; rolling back with rmmod"
     rmmod "$name" >> "$LOG" 2>&1 || log "WARN $name: rmmod rollback failed rc=$?"
     return 1
@@ -136,15 +142,25 @@ load_named() {
 }
 show_status() {
   echo "h2-runtime-entry status moddir=$MODDIR"
-  for m in kpaniclog kbootstrap kpatch scprobe mglru_probe vmscan_hook ktramp; do
-    if loaded_mod "$m"; then st=loaded; else st=NOT-loaded; fi
-    printf "%-14s %s\n" "$m" "$st"
-  done
+  tab=$(printf '\t')
+  procs=""
+  if [ -f "$MANIFEST" ]; then
+    while IFS="$tab" read -r name file sha proc params; do
+      [ -n "$name" ] || continue
+      [ "$name" = "name" ] && continue
+      if loaded_mod "$name"; then st=loaded; else st=NOT-loaded; fi
+      printf "%-16s %-9s proc=%s\n" "$name" "$st" "${proc:--}"
+      case "$proc" in ''|-|*) procs="$procs $proc" ;; esac
+    done < "$MANIFEST"
+  else
+    echo "manifest missing: $MANIFEST"
+  fi
   echo "--- panic sysctl ---"
   cat /proc/sys/kernel/panic /proc/sys/kernel/panic_on_oops 2>/dev/null || true
-  if [ -r /proc/kpaniclog ]; then echo "--- /proc/kpaniclog ---"; cat /proc/kpaniclog 2>/dev/null | head -20; fi
-  for p in kbootstrap kpatch ktramp mglru_probe vmscan_hook; do
-    if [ -r "/proc/$p" ]; then echo "--- /proc/$p ---"; sed -n '1,10p' "/proc/$p" 2>/dev/null; fi
+  if [ -r /proc/kpaniclog ]; then echo "--- /proc/kpaniclog ---"; head -20 /proc/kpaniclog 2>/dev/null; fi
+  for p in $procs; do
+    [ "$p" = "-" ] && continue
+    if [ -r "/proc/$p" ]; then echo "--- /proc/$p ---"; head -10 "/proc/$p" 2>/dev/null; fi
   done
 }
 case "${1:-load}" in

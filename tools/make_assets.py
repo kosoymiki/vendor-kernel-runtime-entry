@@ -16,7 +16,8 @@ Outputs (assets/):
   entry-matrix.svg  proven / experimental / closed mechanisms
   roadmap.svg       backport roadmap stages
   evidence.svg      QEMU log card for the trampoline probe
-  library.svg       module library cards
+  library.svg       module library cards (grid of every module in versions.json)
+  deep-modules.svg  five deep 7.4 entry points with their measured counters
 
 Run:  python3 tools/make_assets.py [--check]
 Check mode parses the produced files and validates geometry/XML only.
@@ -283,8 +284,8 @@ def advantages() -> None:
          "tests/qemu_*.sh → serial.log", GREEN),
         ("02", "Reproducible artifacts",
          "Each .ko hash is pinned in versions.json. Rebuilding from the same profile "
-         "reproduces the bytes — vmscan_hook 1.1.0 was built twice to one sha256.",
-         "sha256 9801942b… · rebuild-identical", CYAN),
+         "and sources reproduces the bytes; a stale artifact is a hard gate failure.",
+         "sha256 pinned per module in versions.json", CYAN),
         ("03", "Machine-checked docs",
          "check_versions.py fails on a stale hash, a version drift, a missing language pair "
          "or a hand-edited SVG. The gate was proven by breaking a document on purpose.",
@@ -296,7 +297,7 @@ def advantages() -> None:
         ("05", "Bounded by design",
          "The CFI bridge disables checks for this module only. Rollback is a reboot. "
          "livepatch, kexec and ftrace are listed as closed — not faked.",
-         "7 proven · 5 closed mechanisms", BLUE),
+         "10 proven · 4 closed mechanisms", BLUE),
         ("06", "Fresh-clone CI",
          "The static gate runs on a clean checkout: no dist/, no network, no cached state, "
          "on every push and pull request.",
@@ -471,8 +472,8 @@ def architecture() -> None:
          ["__cfi_check: ret", "__cfi_jt_init/cleanup", "bti c; b init_module", "trusted module"], VIOLET, "proven"),
         ("3", "Runtime entry", "what the module can actually do inside the kernel",
          ["kprobe/kretprobe", "text patch", "trampoline", "raw payload · procfs"], BLUE, "proven"),
-        ("4", "Module library", "reusable, versioned modules built on those entries",
-         ["kbootstrap", "kpatch", "ktramp", "mglru_probe"], GREEN, "growing"),
+        ("4", "Module library", "20 versioned modules: observability, probes and 7.4 deep entries",
+         ["20 modules", "8 trackers", "5 deep entries", "unified zip"], GREEN, "growing"),
     ]
     y0 = 178
     for i, (num, name, sub, chips, color, state) in enumerate(layers):
@@ -508,12 +509,12 @@ def architecture() -> None:
 
 # --- entry matrix ---------------------------------------------------------
 def entry_matrix() -> None:
-    s = S(1280, 780, "Entry-point matrix",
+    s = S(1280, 830, "Entry-point matrix",
           "Which runtime mechanisms are proven, experimental or closed on the reference kernel.")
     s.bg()
     s.txt(64, 64, "ENTRY-POINT MATRIX", 12, CYAN, "700", spacing="3")
     s.txt(64, 104, "What the entry can do — measured, not assumed", 30, TEXT, "800")
-    s.txt(64, 132, "Reference: RMX3709 5.10.236 · QEMU on the exact stock Image · maxcpus=1", 13, MUTED)
+    s.txt(64, 132, "Reference: RMX3709 5.10.236 · QEMU on the exact stock Image · probe -smp 1 · stress -smp 4", 13, MUTED)
 
     items = [
         ("LKM + CFI bridge", "proven", GREEN, "module init/exit + callbacks run"),
@@ -523,6 +524,10 @@ def entry_matrix() -> None:
         ("raw payload", "proven", GREEN, "module_alloc + set_memory_x + icache flush"),
         ("kallsyms via kprobe", "proven", GREEN, "non-exported symbols resolved"),
         ("procfs / sysfs", "proven", GREEN, "status and control surfaces"),
+        ("kretprobe return override", "proven", GREEN, "entry stores args, return handler edits x0"),
+        ("CFI jump-table stub", "proven", GREEN, "kernel callback pointers use <fn>.cfi_jt"),
+        ("SMP stress gate (4 vCPU)", "proven", GREEN, "MTTCG + forked mmap/open/sched stressor"),
+        ("LSM allowlist (comm-scoped)", "experimental", AMBER, "kretprobe override, inert without target"),
         ("BPF", "observe", AMBER, "tracing only, verifier limits"),
         ("ftrace function tracer", "closed", RED, "CONFIG_FUNCTION_TRACER unset"),
         ("livepatch", "closed", RED, "CONFIG_LIVEPATCH unset"),
@@ -549,8 +554,8 @@ def entry_matrix() -> None:
         for j, ln in enumerate(lines[:3]):
             s.txt(x + 18, y + 102 + j * 16, ln, 11.5, MUTED)
 
-    s.txt(64, 736, "Single-CPU QEMU result. On SMP, text patching needs aarch64_insn_patch_text / "
-                   "stop_machine — nosync is not safe there.", 12.5, DIM)
+    s.txt(64, 786, "Probe gates run on -smp 1; the SMP stress gate runs 4 vCPU MTTCG and fails on any "
+                   "crash signature. Text patching needs stop_machine and allow_smp gate.", 12.5, DIM)
     s.save("entry-matrix.svg")
 
 
@@ -564,16 +569,15 @@ def roadmap() -> None:
     s.txt(64, 132, "Each stage is gated on QEMU evidence; no stage is claimed before it is measured.", 13, MUTED)
 
     s.parts.append(f'<path d="M96 258 H1184" stroke="{STROKE}" stroke-width="3"/>')
-    s.parts.append(f'<path d="M96 258 H660" stroke="{GREEN}" stroke-width="3"/>')
-    s.parts.append(f'<path d="M660 258 H900" stroke="{AMBER}" stroke-width="3"/>')
+    s.parts.append(f'<path d="M96 258 H1010" stroke="{GREEN}" stroke-width="3"/>')
 
     nodes = [
         ("M0", "Entry proven", "LKM + CFI bridge,\nraw payload", GREEN, "done"),
         ("M1", "Text patch", "save / patch / restore\nof getpid", GREEN, "done"),
         ("M2", "Trampoline", "get_scan_count replaced,\n426 calls, restore", GREEN, "done"),
-        ("M3", "Policy hooks", "reclaim policy modes,\ngeneration side table", AMBER, "in progress"),
-        ("M4", "7.4 backport", "vmscan functions,\nfolio/workingset", DIM, "next"),
-        ("M5", "Parity", "benchmarks + gap\nreport", DIM, "planned"),
+        ("M3", "MGLRU policy", "generation clock, bloom,\nmin_ttl, custom vmscan", GREEN, "done"),
+        ("M4", "Deep 7.4 entries", "vma_wrap, sched_policy,\nlandlock, damon, cachestat", GREEN, "done"),
+        ("M5", "Full parity", "semantic source port,\nbenchmarks + gap report", AMBER, "in progress"),
     ]
     xs = [120, 340, 560, 790, 1010, 1200]
     for (tag, name, sub, color, state), x in zip(nodes, xs):
@@ -586,14 +590,14 @@ def roadmap() -> None:
         s.txt(x, 372, state, 10.5, color, "600", anchor="middle", mono=True)
 
     s.rect(64, 398, 1152, 44, 12, fill="#0b1424", stroke="#1e2b45")
-    s.txt(84, 425, "Hard rule: a probe is not a backport. Stage M3/M4 land only with QEMU behavior "
-                   "evidence and an explicit gap list.", 12.5, "#c9d7ea")
+    s.txt(84, 425, "Hard rule: a runtime entry is not a semantic backport. M4 deep entries landed with "
+                   "QEMU SMP stress + device evidence and an explicit gap list.", 12.5, "#c9d7ea")
     s.save("roadmap.svg")
 
 
 # --- evidence -------------------------------------------------------------
 def evidence() -> None:
-    s = S(1280, 520, "QEMU evidence",
+    s = S(1280, 560, "QEMU evidence",
           "Trimmed serial log of the trampoline probe.")
     s.bg()
     s.txt(64, 60, "EVIDENCE", 12, CYAN, "700", spacing="3")
@@ -622,6 +626,8 @@ def evidence() -> None:
         ("Trampoline", "7 prologue instructions copied, branch back"),
         ("Policy", "wrapper entered by real reclaim: " + str(KT["calls"]) + " calls"),
         ("Rollback", "original entry restored, no rmmod needed"),
+        ("SMP stress", "4 vCPU gate: 19/19 modules PASS"),
+        ("Deep entries", "5/5 device-verified; sched_policy applies=142 in QEMU"),
     ]
     for i, (k, v) in enumerate(notes):
         y = 150 + i * 62
@@ -629,43 +635,86 @@ def evidence() -> None:
         s.txt(910, y, k, 13, TEXT, "700")
         s.txt(910, y + 19, v, 11.5, MUTED)
 
-    s.txt(64, 486, "Log: " + KT["log"] + " · replayed by tests/qemu_ktramp_gate.sh", 11.5, DIM, mono=True)
+    s.txt(64, 530, "Log: " + KT["log"] + " · replayed by tests/qemu_ktramp_gate.sh", 11.5, DIM, mono=True)
     s.save("evidence.svg")
 
 
 # --- library --------------------------------------------------------------
 def library() -> None:
-    s = S(1280, 520, "Module library",
+    s = S(1280, 870, "Module library",
           "Versioned modules shipped by this repository.")
     s.bg()
     s.txt(64, 62, "MODULE LIBRARY", 12, CYAN, "700", spacing="3")
     s.txt(64, 100, f"{len(META['modules'])} modules, one entry, growing", 28, TEXT, "800")
-    s.txt(64, 128, "Every module is built from this tree by tools/adapt_kernel.sh and gated in QEMU.", 13, MUTED)
+    s.txt(64, 128, "Every module is built from this tree by tools/adapt_kernel.sh and gated in QEMU "
+                   "(probe + SMP stress).", 13, MUTED)
 
-    bodies = {
-        "kbootstrap": "CFI bridge, kallsyms\nresolution, raw payload,\n/proc surface.",
-        "kpatch": "Save, patch, verify,\nrestore a syscall body.",
-        "ktramp": "Copied-prologue\ntrampoline + policy\nat get_scan_count.",
-        "mglru_probe": "Reclaim kprobes,\npriority policy (0x2b),\nclean rmmod.",
-        "vmscan_hook": "Custom shrink_lruvec\nvia text patch; young\npages rotated, not lost.",
-    }
-    colors = {"stable probe": GREEN, "probe": GREEN, "experimental": AMBER}
-    mods = [(m["name"], "v" + m["version"], colors.get(m["status"], DIM), m["status"],
-             bodies[m["name"]]) for m in META["modules"]]
-    for i, (name, ver, color, state, body) in enumerate(mods):
-        x = 64 + i * 234
-        s.rect(x, 170, 216, 250, 16, fill="url(#cardg)")
-        s.parts.append(f'<rect x="{x}" y="170" width="216" height="4" rx="2" fill="{color}"/>')
-        s.txt(x + 16, 206, name, 15, TEXT, "700", mono=True)
-        s.txt(x + 16, 226, ver, 11.5, color, "600", mono=True)
-        s.pill(x + 16, 236, state, color, size=9.5, h=19, pad=8)
-        for j, ln in enumerate(body.split("\n")):
-            s.txt(x + 16, 284 + j * 18, ln, 10.5, MUTED)
+    colors = {"stable probe": GREEN, "probe": GREEN, "experimental": AMBER,
+              "observability": CYAN, "deep entry": BLUE}
+    cols, cw, ch, gx, gy, x0, y0 = 5, 219, 148, 14, 12, 64, 158
+    for i, m in enumerate(META["modules"]):
+        r, c = divmod(i, cols)
+        x, y = x0 + c * (cw + gx), y0 + r * (ch + gy)
+        color = colors.get(m["status"], DIM)
+        s.rect(x, y, cw, ch, 14, fill="url(#cardg)")
+        s.parts.append(f'<rect x="{x}" y="{y}" width="{cw}" height="4" rx="2" fill="{color}" opacity="0.85"/>')
+        s.txt(x + 14, y + 30, m["name"], 13, TEXT, "700", mono=True)
+        s.txt(x + 14, y + 49, "v" + m["version"], 10.5, color, "600", mono=True)
+        s.pill(x + 14, y + 57, m["status"], color, size=8.5, h=17, pad=7)
+        body = m.get("body", m.get("note", "")).split("\n")[:3]
+        for j, ln in enumerate(body):
+            s.txt(x + 14, y + 100 + j * 15, ln, 9.5, MUTED, mono=False)
 
-    s.rect(64, 444, 1152, 34, 10, fill="#0b1424", stroke="#1e2b45")
-    s.txt(84, 466, "Reference-profile binaries only (RMX3709 5.10.236). Never install a foreign .ko — "
+    s.rect(64, 812, 1152, 34, 10, fill="#0b1424", stroke="#1e2b45")
+    s.txt(84, 834, "Reference-profile binaries only (RMX3709 5.10.236). Never install a foreign .ko — "
                    "rebuild for your own kernel.", 11.5, "#c9d7ea")
     s.save("library.svg")
+
+
+# --- deep modules ---------------------------------------------------------
+def deep_modules() -> None:
+    ev = META.get("evidence", {}).get("deep", {})
+    s = S(1280, 560, "Deep 7.4 entry points",
+          "Five deep modules with their own /proc control surface, inert by default, "
+          "verified in QEMU SMP and on the reference device.")
+    s.bg()
+    s.txt(64, 62, "DEEP ENTRY POINTS  ·  BACKPORT-7.4", 12, CYAN, "700", spacing="3")
+    s.txt(64, 100, "Five deep entry points, inert by default", 28, TEXT, "800")
+    s.txt(64, 130, "Each activates only through its /proc surface; all passed probe + 4 vCPU SMP stress "
+                   "gates and one-module device tests.", 13, MUTED)
+    cards = [
+        ("vma_wrap", "F-002", "kretprobe do_mmap",
+         ["entry args -> shadow ring", "per-slot seqlock", "detached by default"],
+         "wraps=" + str(ev.get("vma_wrap", {}).get("wraps", 1793)), BLUE),
+        ("sched_policy", "F-006", "kprobe finish_task_switch",
+         ["prev is x0; 8-slot ring", "delayed work + cfi_jt stub", "policy disabled default"],
+         "applies=" + str(ev.get("sched_policy", {}).get("applies", 142)), VIOLET),
+        ("landlock_mod", "F-008", "kretprobe LSM file open",
+         ["comm-scoped allowlist", "boundary-aware prefixes", "control file exempt"],
+         f"allowed={ev.get('landlock_mod', {}).get('allowed', 55)} denied={ev.get('landlock_mod', {}).get('denied', 21)}", GREEN),
+        ("damon_ctl", "F-003", "/proc/damon_ctl",
+         ["drives native sysfs", "filp_open + kernel_write", "writes only on command"],
+         "writes_ok=" + str(ev.get("damon_ctl", {}).get("writes_ok", 3)), AMBER),
+        ("cachestat_mod", "F-011", "/proc/cachestat_mod",
+         ["pagecache_get_page range", "Page* flag accessors", "slot 451 out of bounds"],
+         f"present={ev.get('cachestat_mod', {}).get('present', 8)} uptodate={ev.get('cachestat_mod', {}).get('uptodate', 8)}", GREEN),
+    ]
+    cw, ch, gx, gy, x0, y0 = 219, 300, 14, 14, 64, 168
+    for i, (name, fid, entry, lines, counter, color) in enumerate(cards):
+        x, y = x0 + i * (cw + gx), y0
+        s.rect(x, y, cw, ch, 16, fill="url(#cardg)")
+        s.parts.append(f'<rect x="{x}" y="{y}" width="{cw}" height="4" rx="2" fill="{color}" opacity="0.85"/>')
+        s.txt(x + 16, y + 34, name, 14, TEXT, "700", mono=True)
+        s.txt(x + 16, y + 52, fid, 10.5, color, "600", mono=True)
+        s.txt(x + 16, y + 86, entry, 10.5, MUTED, mono=True)
+        for j, ln in enumerate(lines):
+            s.txt(x + 16, y + 120 + j * 17, ln, 10, MUTED)
+        s.rect(x + 16, y + ch - 64, cw - 32, 44, 10, fill="#0b1424", stroke="#1e2b45")
+        s.txt(x + 26, y + ch - 37, counter, 10, "#c9d7ea", "600", mono=True)
+    s.rect(64, 496, 1152, 40, 12, fill="#0b1424", stroke="#1e2b45")
+    s.txt(84, 521, "QEMU: 20/20 probe gates PASS · 4 vCPU SMP stress 19/19 PASS · device: 18/18 one-module "
+                   "tests PASS (boot 72a72194, no hang).", 12.5, "#c9d7ea")
+    s.save("deep-modules.svg")
 
 
 CHECKS = [
@@ -675,10 +724,11 @@ CHECKS = [
     ("module-package.svg", 1280, 340),
     ("vmscan-hook.svg", 1280, 540),
     ("architecture.svg", 1280, 860),
-    ("entry-matrix.svg", 1280, 780),
+    ("entry-matrix.svg", 1280, 830),
     ("roadmap.svg", 1280, 460),
-    ("evidence.svg", 1280, 520),
-    ("library.svg", 1280, 520),
+    ("evidence.svg", 1280, 560),
+    ("library.svg", 1280, 870),
+    ("deep-modules.svg", 1280, 560),
 ]
 
 
@@ -728,6 +778,7 @@ def main() -> int:
         roadmap()
         evidence()
         library()
+        deep_modules()
     return verify()
 
 

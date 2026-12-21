@@ -15,6 +15,8 @@
 #include <linux/mmzone.h>
 #include <linux/stddef.h>
 #include <linux/tracepoint.h>
+#include <linux/cpumask.h>
+#include <linux/mutex.h>
 #include "ktramp_policy.h"
 
 void *memset(void *s,int c,size_t n){unsigned char*p=s;while(n--)*p++=(unsigned char)c;return s;}
@@ -38,6 +40,10 @@ static void *tramp;
 static void (*tramp_fn)(void*,void*,void*);
 static unsigned long calls, refaults, patched, last_dist, dist_sum, sum_nr, nr_calls, policy_applied;
 static int allow_patch;   /* explicit opt-in: without it /proc writes cannot patch kernel text */
+static int allow_smp;     /* explicit opt-in: SMP text patch is refused unless set (default 0) */
+module_param(allow_smp, int, 0644);
+MODULE_PARM_DESC(allow_smp, "1 = allow text patch on SMP (QEMU-only probe; default 0 refuses)");
+static DEFINE_MUTEX(kbuf_lock);
 static int policy_on;
 static int policy_mode;   /* 2 = Stage E/G/K policy, 3 = Stage L/M bloom+tiered+ttl floor */
 module_param(allow_patch, int, 0644);
@@ -51,7 +57,7 @@ static int cur_lv = -1;
 static unsigned long epage[EVN], egen[EVN];
 static struct kprobe ekp = { .symbol_name = "workingset_eviction" };
 static struct kprobe akp = { .symbol_name = "mark_page_accessed" };
-static int ak_reg;
+static int ak_reg, ek_reg, rk_reg;
 #define MGN 256
 static unsigned long mgkey[MGN], mggen[MGN], mgref[MGN], mgscan[MGN];
 static unsigned long mgseq[MGN], mgwin[MGN];   /* per-memcg scan-epoch clock */
@@ -495,6 +501,7 @@ static int patch_on(void)
 	u32 *tp;
 	int i;
 	if(patched) return 0;
+	if (num_online_cpus() > 1 && !allow_smp) return -EPERM;
 	if(!target||!do_patch||!mpatch) return -ENOENT;   /* stop_machine API required: nosync can tear a live entry */
 	orig0=*(volatile u32*)target;
 	tramp=(void*)((alloc_fn)0);
@@ -542,7 +549,7 @@ static int patch_off(void)
 
 static ssize_t k_read(struct file*f,char __user*buf,size_t len,loff_t*off)
 {
-	(void)f; kp=kbuf;
+	(void)f; mutex_lock(&kbuf_lock); kp=kbuf;
 	put("ktramp target=");puthex(target);put(" tramp=");puthex((unsigned long)tramp);
 	put(" patched=");putdec(patched);put(" policy=");putdec(policy_on);put(" calls=");putdec(calls);
 	put(" refaults=");putdec(refaults);put(" dist=");putdec(last_dist);put(" sum_nr=");putdec((long)sum_nr);put(" nr_calls=");putdec((long)nr_calls);put(" policy_applied=");putdec((long)policy_applied);put(" sum20=");putdec((long)snap_sum);put(" pol20=");putdec((long)snap_pol);put(" kref=");putdec((long)last_kref);put(" sum40=");putdec((long)snap_sum2);put(" pol40=");putdec((long)snap_pol2);
@@ -572,15 +579,15 @@ static ssize_t k_read(struct file*f,char __user*buf,size_t len,loff_t*off)
 	put(" lruvec.size=");putdec((long)sizeof(struct lruvec));
 	put(" lruvec.flags=");putdec((long)offsetof(struct lruvec, flags));
 	put(" lruvec.pgdat=");putdec((long)offsetof(struct lruvec, pgdat));put("\n");
-	if(!k_srb)return -EIO;
-	return k_srb(buf,len,off,kbuf,(size_t)(kp-kbuf));
+	if(!k_srb){ mutex_unlock(&kbuf_lock); return -EIO; }
+	{ long ret = k_srb(buf,len,off,kbuf,(size_t)(kp-kbuf)); mutex_unlock(&kbuf_lock); return ret; }
 }
 
 static ssize_t k_write(struct file*f,const char __user*ubuf,size_t len,loff_t*ppos)
 {
 	char tmp[8];long n;int rc;(void)f;
 	if(!k_swb)return -EIO;
-	n=k_swb(tmp,sizeof(tmp)-1,ppos,ubuf,len);if(n<0)return n;tmp[n]=0;
+	n=k_swb(tmp,sizeof(tmp)-1,ppos,ubuf,len);if(n<0)return n;if((size_t)n<(size_t)len)return -EINVAL;tmp[n]=0;
 	/* Fail closed: enabling a policy patches kernel text. Only an explicit
 	 * insmod ktramp.allow_patch=1 may do that; 0/1 (restore/detach) always work. */
 	if(tmp[0]!='0' && tmp[0]!='1' && !allow_patch) return -EPERM;
@@ -592,7 +599,7 @@ static ssize_t k_write(struct file*f,const char __user*ubuf,size_t len,loff_t*pp
 	else if (tmp[0] == '2') { policy_mode = 2; policy_on = 1; rc = patch_on(); if (!rc) tp_attach(); }
 	else if (tmp[0] == '1') { tp_detach(); policy_on = 0; policy_mode = 0; rc = patch_on(); }
 	else { tp_detach(); policy_on = 0; policy_mode = 0; rc = patch_off(); }
-	return rc?rc:n;
+	return rc?rc:(ssize_t)len;
 }
 
 static const struct proc_ops k_pops={.proc_read=k_read,.proc_write=k_write};
@@ -631,9 +638,9 @@ static int __init kt_init(void)
 	if(register_kprobe(&akp)==0) ak_reg=1;
 	else pr_err("ktramp: access kprobe failed\n");
 	ekp.pre_handler=ev_handler;
-	if(register_kprobe(&ekp)!=0)pr_err("ktramp: eviction kprobe failed\n");
+	if(register_kprobe(&ekp)==0) ek_reg=1; else pr_err("ktramp: eviction kprobe failed\n");
 	rkp.pre_handler=rk_handler;
-	if(register_kprobe(&rkp)!=0)pr_err("ktramp: refault kprobe failed\n");
+	if(register_kprobe(&rkp)==0) rk_reg=1; else pr_err("ktramp: refault kprobe failed\n");
 	pr_err("ktramp: target=%px patch=%px proc=%d\n",(void*)target,do_patch,kpde!=NULL);
 	return 0;
 }
@@ -650,8 +657,8 @@ static void __exit kt_exit(void)
 		if (atomic_read(&inflight)) pr_err("ktramp: inflight=%d at unload\n", atomic_read(&inflight));
 	}
 	if(ak_reg)unregister_kprobe(&akp);
-	if(ekp.pre_handler)unregister_kprobe(&ekp);
-	if(rkp.pre_handler)unregister_kprobe(&rkp);
+	if(ek_reg)unregister_kprobe(&ekp);
+	if(rk_reg)unregister_kprobe(&rkp);
 	if(kpde&&k_remove)k_remove(kpde);
 	pr_err("ktramp: exit\n");
 }

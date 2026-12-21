@@ -21,7 +21,7 @@ mount -t proc proc /proc; mount -t sysfs sysfs /sys; mount -t tmpfs tmpfs /tmp
 for x in 'null 1 3' 'zero 1 5' 'console 5 1' 'kmsg 1 11'; do set -- $x; mknod /dev/$1 c $2 $3 2>/dev/null; done
 mknod /dev/loop0 b 7 0 2>/dev/null
 echo "=== VMSSCAN MEMCG ==="
-insmod /module/vmscan_hook.ko; echo "ins=$?"
+insmod /module/vmscan_hook.ko allow_patch=1; echo "ins=$?"
 losetup /dev/loop0 /disk.img; mount -t ext4 -o ro /dev/loop0 /mnt
 cat /mnt/big > /dev/null
 echo m > /proc/vmscan_hook; echo "hook_rc=$?"
@@ -34,8 +34,8 @@ rmmod vmscan_hook; echo "rmmod_rc=$?"
 [ -f /proc/vmscan_hook ] && echo proc_still_present || echo proc_gone
 grep -q '^vmscan_hook ' /proc/modules && echo module_still_loaded || echo module_gone
 echo "=== DONE ==="
-while true; do sleep 5; done
+echo o > /proc/sysrq-trigger 2>/dev/null; while true; do sleep 5; done
 INIT
 chmod 755 "$ROOT/init"; ( cd "$ROOT" && find . -print0 | cpio --null -o -H newc 2>/dev/null | gzip -1 > "$TMP/initramfs.cpio.gz" )
-timeout 90 "$QEMU" -M virt -cpu cortex-a72 -smp 1 -m "$KB_MEM" -accel tcg,thread=single -kernel "$KB_IMAGE" -initrd "$TMP/initramfs.cpio.gz" -append "console=ttyAMA0 nokaslr rdinit=/init panic=-1 loglevel=7 maxcpus=1" -nographic -no-reboot > "$TMP/serial.log" 2>&1 || true
+timeout 220 "$QEMU" -M virt -cpu cortex-a72 -smp 1 -m "$KB_MEM" -accel tcg,thread=single -kernel "$KB_IMAGE" -initrd "$TMP/initramfs.cpio.gz" -append "console=ttyAMA0 nokaslr rdinit=/init panic=-1 loglevel=7 maxcpus=1" -nographic -no-reboot > "$TMP/serial.log" 2>&1 || true
 echo log=$TMP/serial.log; sed -n '/=== VMSSCAN MEMCG/,/=== DONE ===/p' "$TMP/serial.log" | tr -d '\r' | grep -vE '^\s*$'

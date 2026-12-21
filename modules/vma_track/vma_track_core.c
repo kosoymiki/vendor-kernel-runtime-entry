@@ -12,6 +12,7 @@
 #include <linux/proc_fs.h>
 #include <linux/uaccess.h>
 #include <linux/kprobes.h>
+#include <linux/mutex.h>
 #include <linux/atomic.h>
 #include <linux/sched.h>
 
@@ -39,6 +40,7 @@ static struct kprobe kp_mmap, kp_munmap, kp_munmap2, kp_exitmm;
 
 static char kbuf[512];
 static char *kp, *kend = kbuf + sizeof(kbuf) - 1;
+static DEFINE_MUTEX(kbuf_lock);
 static void putc(char c) { if (kp < kend) *kp++ = c; *kp = 0; }
 static void put(const char *s) { while (*s) putc(*s++); }
 static void puthex(unsigned long v)
@@ -107,6 +109,7 @@ static int reg_one(struct kprobe *kp, const char *sym, kprobe_pre_handler_t h)
 static ssize_t v_read(struct file *f, char __user *buf, size_t len, loff_t *off)
 {
 	(void)f;
+	mutex_lock(&kbuf_lock);
 	kp = kbuf;
 	put("vma_track do_mmap="); putdec((long)atomic_long_read(&c_mmap));
 	put(" do_munmap="); putdec((long)atomic_long_read(&c_munmap));
@@ -119,8 +122,12 @@ static ssize_t v_read(struct file *f, char __user *buf, size_t len, loff_t *off)
 	put(" munmap2="); putdec(reg_munmap2);
 	put(" exitmm="); putdec(reg_exitmm);
 	put("\nwrite 0=reset counters\n");
-	if (!k_srb) return -EIO;
-	return k_srb(buf, len, off, kbuf, (size_t)(kp - kbuf));
+	if (!k_srb) { mutex_unlock(&kbuf_lock); return -EIO; }
+	{
+		long ret = k_srb(buf, len, off, kbuf, (size_t)(kp - kbuf));
+		mutex_unlock(&kbuf_lock);
+		return ret;
+	}
 }
 
 static ssize_t v_write(struct file *f, const char __user *ubuf, size_t len, loff_t *pp)
@@ -129,7 +136,8 @@ static ssize_t v_write(struct file *f, const char __user *ubuf, size_t len, loff
 	(void)f;
 	if (!k_swb) return -EIO;
 	n = k_swb(tmp, sizeof(tmp) - 1, pp, ubuf, len);
-	if (n < 0) return n;
+	if (n < 0) return (ssize_t)len;
+	if ((size_t)n < (size_t)len) return -EINVAL; /* overlong proc write line */
 	tmp[n] = 0;
 	if (tmp[0] == '0') {
 		atomic_long_set(&c_mmap, 0);
@@ -137,7 +145,7 @@ static ssize_t v_write(struct file *f, const char __user *ubuf, size_t len, loff
 		atomic_long_set(&c_exitmm, 0);
 		last_mm = 0; last_pid = 0;
 	}
-	return n;
+	return (ssize_t)len;
 }
 
 static const struct proc_ops v_pops = { .proc_read = v_read, .proc_write = v_write };

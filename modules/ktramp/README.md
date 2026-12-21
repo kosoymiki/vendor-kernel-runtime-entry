@@ -1,10 +1,69 @@
-# ktramp — full-function trampoline probe
+# ktramp — F-001 full-function trampoline + MGLRU policy (experimental)
 
-> Part of a library under **active development** — new modules and stages land as
-> they pass their QEMU gates.
+> 🚧 **Active development** — part of a library that grows regularly. New
+> modules and stages land as they pass their QEMU gates; interfaces and
+> evidence are updated together.
 
-`kpatch` proves that a function can be *replaced*; `ktramp` proves that a whole
-function **body** can be replaced and still call the original.
+| field | value |
+|---|---|
+| module | `ktramp` |
+| version | `1.5.2` |
+| status | experimental |
+| artifact sha256 | `84feb25d9e916d5991f5446a48c3bddd930a85298e0daf136966d04bc29bb74d` |
+| gate | `tests/qemu_ktramp_gate.sh` |
+| track | [`docs/BACKPORT-7.4.md`](../../docs/BACKPORT-7.4.md) |
+
+## What it does
+
+Replaces `get_scan_count` with a module wrapper through a copied-prologue trampoline:
+7 prologue instructions are copied into an executable page with a branch back to
+`target+28`, and the target entry is patched to `b wrap`. The wrapper records the
+`lruvec`, calls the trampoline (original code still runs) and applies the MGLRU policy to
+`nr[]`: per-memcg generation clock (`seq`/`min`/`window`), resident generation histogram,
+hot-page bloom filter, tiered generation scan and the `min_ttl` floor. Also attaches the
+`android_vh_shrink_node_memcgs` tracepoint and registers kprobes on
+`mark_page_accessed`, `workingset_eviction`, `workingset_refault`.
+
+## Control surface
+
+```sh
+# load with allow_patch=1 on a single-CPU QEMU (-smp 1)
+echo 2 > /proc/ktramp     # policy mode 2 (3 = tiered); SMP refused unless allow_smp=1
+echo 0 > /proc/ktramp     # restore first instruction (always allowed)
+cat /proc/ktramp          # patched, policy, calls, refaults, res/min/win/ttl, bloom, branches
+```
+
+## Build and gates
+
+- build: `tools/build_unified_module.sh` (target `ktramp`, embedded in the unified `module.zip`)
+- probe gate: `tests/qemu_probe_gate.sh` on the stock Image
+- SMP stress gate: `tests/qemu_smp_stress_gate.sh` (4 vCPU MTTCG, forked load)
+- device: `tests/device_deep_test.sh` (one module per call, synced breadcrumb)
+- static hook audit: `node tools/audit_hook_safety.mjs`
+
+## Verified evidence
+
+- QEMU gates: `tests/qemu_ktramp_gate.sh` (Stage E regimes), Stage K/L/M gates,
+  `tests/qemu_probe_gate.sh` + `tests/qemu_smp_stress_gate.sh` PASS.
+- Device (2026-12-21): `tests/device_deep_test.sh old_ktramp` PASS — SMP patch refused
+  (rc=1, `patched=0`), module reloaded with defaults; active kprobes work
+  (`acc=11475`).
+- 2.1.0 fixes: `ek_reg`/`rk_reg` unregister flags (no unregister of a failed probe),
+  `allow_smp=0` SMP guard, write handler returns the original count.
+
+## Limits
+
+- **SMP safety:** text patch refused on SMP unless `allow_smp=1`; default
+  `allow_patch=0` refuses enable writes (restore/off still works). QEMU-only probe on
+  real hardware.
+- Fidelity gap report: `docs/MGLRU-PARITY.md`.
+
+The module is built from this tree by `tools/adapt_kernel.sh`; the CFI bridge and the
+per-module scaffolding are described in [`docs/ENTRYPOINTS.md`](../../docs/ENTRYPOINTS.md).
+
+---
+
+## Stage records (kept from earlier releases)
 
 ## Mechanism
 
@@ -52,7 +111,7 @@ PASS ktramp Stage E gate
 ```
 
 Artifact: `ktramp.ko`, sha256
-`9d85fdd4de843d612816a17588a3dc645ad18d17308cd16ccc74c9306ae4d840`.
+`84feb25d9e916d5991f5446a48c3bddd930a85298e0daf136966d04bc29bb74d`.
 
 The wrapper is entered by genuine reclaim; the Stage E policy then makes a
 generation-tier decision: cold pages get the full scan (branch 7), a young

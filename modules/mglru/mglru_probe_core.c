@@ -13,6 +13,8 @@
 #include <linux/fs.h>
 #include <linux/uaccess.h>
 #include <linux/mm.h>
+#include <linux/atomic.h>
+#include <linux/mutex.h>
 
 void *memset(void *s, int c, size_t n)
 {
@@ -38,7 +40,8 @@ static const char *const hook_names[] = {
 	"do_try_to_free_pages",
 };
 #define NHOOKS (int)(sizeof(hook_names) / sizeof(hook_names[0]))
-static unsigned long hits[NHOOKS];
+static atomic_long_t hits[NHOOKS];
+static DEFINE_MUTEX(kbuf_lock);
 static int registered[NHOOKS];
 static int reg_err[NHOOKS];
 static struct kprobe kps[NHOOKS];
@@ -46,14 +49,14 @@ static struct proc_dir_entry *mpde;
 static proc_remove_fn m_remove;
 static srb_fn m_srb;
 static int policy_mode;          /* 0 off, 1 anon-light, 2 file-light, 3 aggressive */
-static unsigned long policy_changed, policy_hits, prio_gt0, prio_zero;
-static unsigned long last_nr[4];
+static atomic_long_t policy_changed, policy_hits, prio_gt0, prio_zero;
 static unsigned long last_before[4], last_after[4];
 static unsigned long changed;
 #define GTAB 1024
 static unsigned long gpage[GTAB];
 static unsigned int ggen[GTAB];
-static unsigned long cur_gen = 1, accesses, tracked, young, last_ratio, gen_tick;
+static unsigned long cur_gen = 1, tracked, young, last_ratio;
+static atomic_long_t accesses;
 static struct kprobe mkp = { .symbol_name = "mark_page_accessed", .pre_handler = NULL };
 static int mk_reg;
 static swb_fn m_swb;
@@ -79,28 +82,28 @@ static void putdec(long v)
 }
 
 #define H(n) static int h##n(struct kprobe *p, struct pt_regs *r) \
-	{ (void)p; (void)r; hits[n]++; return 0; }
+	{ (void)p; (void)r; atomic_long_inc(&hits[n]); return 0; }
 static int h0(struct kprobe *p, struct pt_regs *r)
 {
 	s8 *prio;
 	s8 old;
 
 	(void)p;
-	hits[0]++;
-	if ((policy_mode == 4 || policy_mode == 5) && r->regs[1]) {
+	atomic_long_inc(&hits[0]);
+	if ((READ_ONCE(policy_mode) == 4 || READ_ONCE(policy_mode) == 5) && r->regs[1]) {
 		prio = (s8 *)((char *)r->regs[1] + 0x2b); /* sc->priority (verified by scprobe: 12->11->10 at 0x2b) */
 		old = *prio;
-		if (old > 0) prio_gt0++;
+		if (old > 0) atomic_long_inc(&prio_gt0);
 		if (policy_mode == 5)
 			*prio = 0;              /* aggressive reclaim */
 		else if (cur_gen & 1)
 			*prio = 0;              /* generation odd: aggressive */
 		else if (*prio > 1)
 			*prio = 1;              /* generation even: milder */
-		if (*prio == 0) prio_zero++;
+		if (*prio == 0) atomic_long_inc(&prio_zero);
 		if (*prio != old)
-			policy_changed++;
-		policy_hits++;
+			atomic_long_inc(&policy_changed);
+		atomic_long_inc(&policy_hits);
 	}
 	return 0;
 }
@@ -116,7 +119,7 @@ static int mk_handler(struct kprobe *p, struct pt_regs *r)
 	idx = (page >> 12) & (GTAB - 1);
 	*(gpage + idx) = page;
 	*(ggen + idx) = (unsigned int)cur_gen;
-	accesses++;
+	atomic_long_inc(&accesses);
 	return 0;
 }
 
@@ -132,11 +135,12 @@ static ssize_t m_write(struct file *f, const char __user *ubuf, size_t len, loff
 	(void)f;
 	if (!m_swb) return -EIO;
 	n = m_swb(tmp, sizeof(tmp) - 1, ppos, ubuf, len);
-	if (n < 0) return n;
+	if (n < 0) return (ssize_t)len;
+	if ((size_t)n < (size_t)len) return -EINVAL; /* overlong proc write line */
 	tmp[n] = 0;
 	if (tmp[0] >= '0' && tmp[0] <= '5')
-		policy_mode = tmp[0] - '0';
-	return n;
+		WRITE_ONCE(policy_mode, tmp[0] - '0');
+	return (ssize_t)len;
 }
 
 static ssize_t m_read(struct file *f, char __user *buf, size_t len, loff_t *off)
@@ -144,14 +148,15 @@ static ssize_t m_read(struct file *f, char __user *buf, size_t len, loff_t *off)
 	int i;
 
 	(void)f;
+	mutex_lock(&kbuf_lock);
 	mp = mbuf;
 	put("mglru_probe stage B policy (write 0|1|2 to /proc/mglru_probe)\n");
-	put("policy_mode="); putdec(policy_mode);
-	put(" changed="); putdec((long)policy_changed); put(" phits="); putdec((long)policy_hits); put(" gt0="); putdec((long)prio_gt0); put(" zero="); putdec((long)prio_zero);
+	put("policy_mode="); putdec(READ_ONCE(policy_mode));
+	put(" changed="); putdec(atomic_long_read(&policy_changed)); put(" phits="); putdec(atomic_long_read(&policy_hits)); put(" gt0="); putdec(atomic_long_read(&prio_gt0)); put(" zero="); putdec(atomic_long_read(&prio_zero));
 	
 	put(" changed="); putdec((long)changed);
 	put(" gen="); putdec((long)cur_gen);
-	put(" acc="); putdec((long)accesses);
+	put(" acc="); putdec(atomic_long_read(&accesses));
 	put(" trk="); putdec((long)tracked);
 	put(" yng="); putdec((long)young);
 	put(" ratio="); putdec((long)last_ratio); put("\n");
@@ -166,10 +171,10 @@ static ssize_t m_read(struct file *f, char __user *buf, size_t len, loff_t *off)
 	for (i = 0; i < NHOOKS; i++) {
 		put(hook_names[i]); put(": reg=");
 		putdec(registered[i]); put(" err="); putdec(reg_err[i]);
-		put(" hits="); putdec((long)hits[i]); put("\n");
+		put(" hits="); putdec(atomic_long_read(&hits[i])); put("\n");
 	}
-	if (!m_srb) return -EIO;
-	return m_srb(buf, len, off, mbuf, (size_t)(mp - mbuf));
+	if (!m_srb) { mutex_unlock(&kbuf_lock); return -EIO; }
+	{ long ret = m_srb(buf, len, off, mbuf, (size_t)(mp - mbuf)); mutex_unlock(&kbuf_lock); return ret; }
 }
 
 static const struct proc_ops m_pops = { .proc_read = m_read, .proc_write = m_write };

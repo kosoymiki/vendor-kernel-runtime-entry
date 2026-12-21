@@ -16,3 +16,4 @@ evidence/*.log
 module/*.log
 
 tests/thpfill
+.h2/

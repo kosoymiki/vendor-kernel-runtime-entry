@@ -13,6 +13,7 @@
 #include <linux/proc_fs.h>
 #include <linux/uaccess.h>
 #include <linux/kprobes.h>
+#include <linux/mutex.h>
 #include <linux/atomic.h>
 #include <linux/ptrace.h>
 
@@ -39,6 +40,7 @@ static struct kprobe kp_enter, kp_setup;
 
 static char kbuf[640];
 static char *kp, *kend = kbuf + sizeof(kbuf) - 1;
+static DEFINE_MUTEX(kbuf_lock);
 static void putc(char c) { if (kp < kend) *kp++ = c; *kp = 0; }
 static void put(const char *s) { while (*s) putc(*s++); }
 static void puthex(unsigned long v)
@@ -76,7 +78,7 @@ static int h_enter(struct kprobe *p, struct pt_regs *r)
 	if (uregs) {
 		last_fd = (unsigned long)uregs->regs[0];
 		last_submit = (unsigned long)uregs->regs[1] & 0xffffffffUL;
-		last_flags = (unsigned long)uregs->regs[2] & 0xffffffffUL;
+		last_flags = (unsigned long)uregs->regs[3] & 0xffffffffUL;
 		atomic_long_add((long)last_submit, &sum_submit);
 	}
 	return 0;
@@ -110,6 +112,7 @@ static int reg_one(struct kprobe *kp, const char *sym, kprobe_pre_handler_t h)
 static ssize_t i_read(struct file *f, char __user *buf, size_t len, loff_t *off)
 {
 	(void)f;
+	mutex_lock(&kbuf_lock);
 	kp = kbuf;
 	put("iouring_track enters="); putdec((long)atomic_long_read(&c_enter));
 	put(" setups="); putdec((long)atomic_long_read(&c_setup));
@@ -122,8 +125,12 @@ static ssize_t i_read(struct file *f, char __user *buf, size_t len, loff_t *off)
 	put("\nhooks enter="); putdec(reg_enter);
 	put(" setup="); putdec(reg_setup);
 	put("\nwrite 0=reset counters\n");
-	if (!k_srb) return -EIO;
-	return k_srb(buf, len, off, kbuf, (size_t)(kp - kbuf));
+	if (!k_srb) { mutex_unlock(&kbuf_lock); return -EIO; }
+	{
+		long ret = k_srb(buf, len, off, kbuf, (size_t)(kp - kbuf));
+		mutex_unlock(&kbuf_lock);
+		return ret;
+	}
 }
 
 static ssize_t i_write(struct file *f, const char __user *ubuf, size_t len, loff_t *pp)
@@ -132,7 +139,8 @@ static ssize_t i_write(struct file *f, const char __user *ubuf, size_t len, loff
 	(void)f;
 	if (!k_swb) return -EIO;
 	n = k_swb(tmp, sizeof(tmp) - 1, pp, ubuf, len);
-	if (n < 0) return n;
+	if (n < 0) return (ssize_t)len;
+	if ((size_t)n < (size_t)len) return -EINVAL; /* overlong proc write line */
 	tmp[n] = 0;
 	if (tmp[0] == '0') {
 		atomic_long_set(&c_enter, 0);
@@ -140,7 +148,7 @@ static ssize_t i_write(struct file *f, const char __user *ubuf, size_t len, loff
 		atomic_long_set(&sum_submit, 0);
 		last_fd = last_submit = last_flags = last_entries = 0;
 	}
-	return n;
+	return (ssize_t)len;
 }
 
 static const struct proc_ops i_pops = { .proc_read = i_read, .proc_write = i_write };

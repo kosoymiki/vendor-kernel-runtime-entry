@@ -13,6 +13,7 @@
 #include <linux/proc_fs.h>
 #include <linux/uaccess.h>
 #include <linux/kprobes.h>
+#include <linux/mutex.h>
 #include <linux/atomic.h>
 
 typedef unsigned long (*kallsyms_fn)(const char *);
@@ -40,6 +41,7 @@ static int regflag[NHOOKS];
 
 static char kbuf[512];
 static char *kp, *kend = kbuf + sizeof(kbuf) - 1;
+static DEFINE_MUTEX(kbuf_lock);
 static void putc(char c) { if (kp < kend) *kp++ = c; *kp = 0; }
 static void put(const char *s) { while (*s) putc(*s++); }
 static void puthex(unsigned long v)
@@ -70,7 +72,6 @@ static unsigned long sym_addr(const char *name)
 }
 static unsigned long kln(const char *name) { return kln_fn ? kln_fn(name) : sym_addr(name); }
 
-static int make_handler(int idx);
 static int h_generic(struct kprobe *p, struct pt_regs *r);
 
 static int h_generic(struct kprobe *p, struct pt_regs *r)
@@ -110,6 +111,7 @@ static ssize_t m_read(struct file *f, char __user *buf, size_t len, loff_t *off)
 {
 	int i;
 	(void)f;
+	mutex_lock(&kbuf_lock);
 	kp = kbuf;
 	put("memcg_track unresolved="); putdec((long)atomic_long_read(&c_unresolved));
 	put("\nlast_page="); puthex(last_page);
@@ -125,8 +127,12 @@ static ssize_t m_read(struct file *f, char __user *buf, size_t len, loff_t *off)
 		putdec(regflag[i]);
 	}
 	put("\nwrite 0=reset counters\n");
-	if (!k_srb) return -EIO;
-	return k_srb(buf, len, off, kbuf, (size_t)(kp - kbuf));
+	if (!k_srb) { mutex_unlock(&kbuf_lock); return -EIO; }
+	{
+		long ret = k_srb(buf, len, off, kbuf, (size_t)(kp - kbuf));
+		mutex_unlock(&kbuf_lock);
+		return ret;
+	}
 }
 
 static ssize_t m_write(struct file *f, const char __user *ubuf, size_t len, loff_t *pp)
@@ -135,13 +141,14 @@ static ssize_t m_write(struct file *f, const char __user *ubuf, size_t len, loff
 	(void)f;
 	if (!k_swb) return -EIO;
 	n = k_swb(tmp, sizeof(tmp) - 1, pp, ubuf, len);
-	if (n < 0) return n;
+	if (n < 0) return (ssize_t)len;
+	if ((size_t)n < (size_t)len) return -EINVAL; /* overlong proc write line */
 	tmp[n] = 0;
 	if (tmp[0] == '0') {
 		for (i = 0; i < NHOOKS; i++) atomic_long_set(&hook_hits[i], 0);
 		last_page = last_mm = last_entry = 0;
 	}
-	return n;
+	return (ssize_t)len;
 }
 
 static const struct proc_ops m_pops = { .proc_read = m_read, .proc_write = m_write };

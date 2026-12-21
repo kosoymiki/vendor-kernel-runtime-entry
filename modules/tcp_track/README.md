@@ -1,13 +1,49 @@
-# tcp_track — BACKPORT-7.4 runtime module
+# tcp_track — F-009 TCP connect/accept/rcv counters (TCP-AO baseline)
 
-> 🚧 Active development — part of a library that grows regularly. New
+> 🚧 **Active development** — part of a library that grows regularly. New
 > modules and stages land as they pass their QEMU gates; interfaces and
 > evidence are updated together.
 
-F-009 TCP observability: tcp_v4_connect/inet_csk_accept counters. Hooks real 5.10 kernel symbols via kprobes (resolved through
-kallsyms), keeps side-table counters, exposes them read-only at
-/proc/tcp_track (write 0 resets counters). No kernel text is patched and no
-behavior changes unless stated here.
+| field | value |
+|---|---|
+| module | `tcp_track` |
+| version | `1.0.0` |
+| status | observability |
+| artifact sha256 | `b74c24b94e49d17f3a5ecf6d6545c99d7268e4eea180a927b21eb83c691d071f` |
+| gate | `tests/qemu_probe_gate.sh` |
+| track | [`docs/BACKPORT-7.4.md`](../../docs/BACKPORT-7.4.md) |
 
-Track: docs/BACKPORT-7.4.md. Gate: tests/qemu_probe_gate.sh on the stock
-Image, then one-by-one ksud insmod on device under the forensic watcher.
+## What it does
+
+Kprobes on `tcp_v4_connect`, `inet_csk_accept`, `tcp_v4_do_rcv` and `tcp_md5_hash`
+(absent on this kernel) count connection events and keep the last socket pointers. No
+packets or decisions are altered.
+
+## Control surface
+
+```sh
+cat /proc/tcp_track       # connects / accepts / rcvs / md5 + hooks + last sk
+echo 0 > /proc/tcp_track
+```
+
+## Build and gates
+
+- build: `tools/build_unified_module.sh` (target `tcp_track`, embedded in the unified `module.zip`)
+- probe gate: `tests/qemu_probe_gate.sh` on the stock Image
+- SMP stress gate: `tests/qemu_smp_stress_gate.sh` (4 vCPU MTTCG, forked load)
+- device: `tests/device_deep_test.sh` (one module per call, synced breadcrumb)
+- static hook audit: `node tools/audit_hook_safety.mjs`
+
+## Verified evidence
+
+- QEMU probe + SMP stress PASS.
+- Device (2026-12-21): localhost socket workload `connects=1 accepts=1 rcvs 2 -> 27`,
+  hooks conn=1 accept=1 rcv=1; `tcp_md5_hash` unresolved=1 (honest absence);
+  `tests/device_deep_test.sh tcp_track` PASS.
+
+## Limits
+
+- TCP-AO is a source-port tier; the counters are the measured baseline on 5.10.
+
+The module is built from this tree by `tools/adapt_kernel.sh`; the CFI bridge and the
+per-module scaffolding are described in [`docs/ENTRYPOINTS.md`](../../docs/ENTRYPOINTS.md).

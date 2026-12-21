@@ -9,6 +9,8 @@
 #include <linux/fs.h>
 #include <linux/uaccess.h>
 #include <linux/mm.h>
+#include <linux/cpumask.h>
+#include <linux/mutex.h>
 
 void *memset(void *s, int c, size_t n) { unsigned char *p=s; while(n--) *p++=(unsigned char)c; return s; }
 
@@ -22,6 +24,10 @@ typedef int (*patch_fn)(void *, u32);
 static unsigned long target;
 static u32 orig[2], patched;
 static int is_patched;
+static int allow_smp;
+module_param(allow_smp, int, 0644);
+MODULE_PARM_DESC(allow_smp, "1 = allow text patch on SMP (QEMU-only probe; default 0 refuses)");
+static DEFINE_MUTEX(kbuf_lock);
 static patch_fn do_patch;
 static proc_remove_fn k_remove;
 static srb_fn k_srb;
@@ -38,20 +44,22 @@ static void putdec(long v){ unsigned long u=v<0?(unsigned long)-v:(unsigned long
 static ssize_t k_read(struct file *f, char __user *buf, size_t len, loff_t *off)
 {
 	(void)f;
+	mutex_lock(&kbuf_lock);
 	kp = kbuf;
 	put("kpatch target="); puthex(target);
 	put(" patched="); putdec(is_patched); put("\n");
 	put("orig0="); puthex(orig[0]); put(" orig1="); puthex(orig[1]); put("\n");
 	put("cur0="); puthex(target ? *(volatile u32 *)target : 0); put("\n");
 	put("write 1=patch(mov w0,#0; ret) 0=restore\n");
-	if (!k_srb) return -EIO;
-	return k_srb(buf, len, off, kbuf, (size_t)(kp - kbuf));
+	if (!k_srb) { mutex_unlock(&kbuf_lock); return -EIO; }
+	{ long ret = k_srb(buf, len, off, kbuf, (size_t)(kp - kbuf)); mutex_unlock(&kbuf_lock); return ret; }
 }
 
 static int apply(int on)
 {
 	if (!target || !do_patch) return -EINVAL;
 	if (on && !is_patched) {
+		if (num_online_cpus() > 1 && !allow_smp) return -EPERM;
 		orig[0] = *(volatile u32 *)target;
 		orig[1] = *(volatile u32 *)(target + 4);
 		if (do_patch((void *)target, 0x52800000)) return -EIO; /* mov w0,#0 */
@@ -71,11 +79,12 @@ static ssize_t k_write(struct file *f, const char __user *ubuf, size_t len, loff
 	(void)f;
 	if (!k_swb) return -EIO;
 	n = k_swb(tmp, sizeof(tmp)-1, ppos, ubuf, len);
-	if (n < 0) return n;
+	if (n < 0) return (ssize_t)len;
+	if ((size_t)n < (size_t)len) return -EINVAL; /* overlong proc write line */
 	tmp[n] = 0;
 	rc = apply(tmp[0] == '1');
 	patched++;
-	return rc ? rc : n;
+	return rc ? rc : (ssize_t)len;
 }
 
 static const struct proc_ops k_pops = { .proc_read = k_read, .proc_write = k_write };

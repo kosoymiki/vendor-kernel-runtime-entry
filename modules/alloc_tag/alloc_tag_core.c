@@ -14,6 +14,7 @@
 #include <linux/proc_fs.h>
 #include <linux/uaccess.h>
 #include <linux/kprobes.h>
+#include <linux/mutex.h>
 #include <linux/atomic.h>
 
 typedef unsigned long (*kallsyms_fn)(const char *);
@@ -35,6 +36,7 @@ static atomic_long_t c_free = ATOMIC_LONG_INIT(0);
 static atomic_long_t c_unresolved = ATOMIC_LONG_INIT(0);
 static atomic_long_t slot_alloc[SLOTS];
 static atomic_long_t slot_free[SLOTS];
+static atomic_long_t ord_cnt[11];
 static unsigned long slot_lr[SLOTS];
 static unsigned long last_lr, last_order;
 static int reg_alloc, reg_free;
@@ -42,6 +44,7 @@ static struct kprobe kp_alloc, kp_free;
 
 static char kbuf[1024];
 static char *kp, *kend = kbuf + sizeof(kbuf) - 1;
+static DEFINE_MUTEX(kbuf_lock);
 static void putc(char c) { if (kp < kend) *kp++ = c; *kp = 0; }
 static void put(const char *s) { while (*s) putc(*s++); }
 static void puthex(unsigned long v)
@@ -83,6 +86,8 @@ static int h_alloc(struct kprobe *p, struct pt_regs *r)
 	unsigned int s = slot_of(lr);
 	atomic_long_inc(&c_alloc);
 	atomic_long_inc(&slot_alloc[s]);
+	if ((unsigned long)r->regs[1] <= 10)
+		atomic_long_inc(&ord_cnt[(unsigned long)r->regs[1]]);
 	slot_lr[s] = lr;
 	last_lr = lr;
 	last_order = (unsigned long)r->regs[1];
@@ -119,6 +124,7 @@ static ssize_t a_read(struct file *f, char __user *buf, size_t len, loff_t *off)
 	int i, best = -1;
 	long bestv = -1;
 	(void)f;
+	mutex_lock(&kbuf_lock);
 	kp = kbuf;
 	put("alloc_tag allocs="); putdec((long)atomic_long_read(&c_alloc));
 	put(" frees="); putdec((long)atomic_long_read(&c_free));
@@ -137,14 +143,28 @@ static ssize_t a_read(struct file *f, char __user *buf, size_t len, loff_t *off)
 		put(" free="); putdec(fv);
 		put("\n");
 	}
+	put("orders:");
+	for (i = 0; i <= 10; i++) {
+		long ov = (long)atomic_long_read(&ord_cnt[i]);
+		if (!ov) continue;
+		put(" ");
+		putdec(i);
+		put("=");
+		putdec(ov);
+	}
+	put("\n");
 	if (best >= 0) {
 		put("top_slot="); putdec(best);
 		put(" top_alloc="); putdec(bestv);
 		put("\n");
 	}
 	put("write 0=reset counters\n");
-	if (!k_srb) return -EIO;
-	return k_srb(buf, len, off, kbuf, (size_t)(kp - kbuf));
+	if (!k_srb) { mutex_unlock(&kbuf_lock); return -EIO; }
+	{
+		long ret = k_srb(buf, len, off, kbuf, (size_t)(kp - kbuf));
+		mutex_unlock(&kbuf_lock);
+		return ret;
+	}
 }
 
 static ssize_t a_write(struct file *f, const char __user *ubuf, size_t len, loff_t *pp)
@@ -153,7 +173,8 @@ static ssize_t a_write(struct file *f, const char __user *ubuf, size_t len, loff
 	(void)f;
 	if (!k_swb) return -EIO;
 	n = k_swb(tmp, sizeof(tmp) - 1, pp, ubuf, len);
-	if (n < 0) return n;
+	if (n < 0) return (ssize_t)len;
+	if ((size_t)n < (size_t)len) return -EINVAL; /* overlong proc write line */
 	tmp[n] = 0;
 	if (tmp[0] == '0') {
 		atomic_long_set(&c_alloc, 0);
@@ -163,9 +184,11 @@ static ssize_t a_write(struct file *f, const char __user *ubuf, size_t len, loff
 			atomic_long_set(&slot_free[i], 0);
 			slot_lr[i] = 0;
 		}
+		for (i = 0; i <= 10; i++)
+			atomic_long_set(&ord_cnt[i], 0);
 		last_lr = 0; last_order = 0;
 	}
-	return n;
+	return (ssize_t)len;
 }
 
 static const struct proc_ops a_pops = { .proc_read = a_read, .proc_write = a_write };

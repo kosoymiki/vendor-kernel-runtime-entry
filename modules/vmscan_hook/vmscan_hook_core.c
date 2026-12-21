@@ -21,6 +21,8 @@
 #include <linux/spinlock.h>
 #include <linux/list.h>
 #include <linux/page-flags.h>
+#include <linux/cpumask.h>
+#include <linux/mutex.h>
 
 #define SC_NR_TO_RECLAIM 0x00UL
 #define SC_BITS          0x28UL
@@ -53,11 +55,17 @@ static int allow_patch;
 static atomic_t inflight = ATOMIC_INIT(0);   /* CPUs inside my_shrink_lruvec */
 module_param(allow_patch, int, 0644);
 MODULE_PARM_DESC(allow_patch, "1 = allow /proc/vmscan_hook writes to patch shrink_lruvec (default 0)");
-static unsigned long calls, scans, reclaimed_pages, moved, ttl_ms = 50;
+static int allow_smp;
+module_param(allow_smp, int, 0644);
+MODULE_PARM_DESC(allow_smp, "1 = allow text patch on SMP (QEMU-only probe; default 0 refuses)");
+static DEFINE_MUTEX(kbuf_lock);
+static atomic_long_t calls, scans, reclaimed_pages;
+static unsigned long moved, ttl_ms = 50;
 static unsigned long sb[4], compound;
 
 /* shrink_node_memcgs entry hook: per-memcg scan function */
-static unsigned long sn_target, sn_calls, sn_boost;
+static unsigned long sn_target, sn_boost;
+static atomic_long_t sn_calls;
 static u32 sn_orig0;
 static void *sn_tramp;
 static int sn_patched;
@@ -178,7 +186,7 @@ static noinline void my_shrink_lruvec(void *lruvec, void *sc)
 	unsigned long r0 = *(unsigned long *)((char *)sc + SC_NR_RECLAIMED);
 	int lru, guard = 0;
 
-	calls++;
+	atomic_long_inc(&calls);
 	atomic_inc(&inflight);
 	rotate_young((struct lruvec *)lruvec);
 	g_get_scan(lruvec, sc, nr);
@@ -190,7 +198,7 @@ static noinline void my_shrink_lruvec(void *lruvec, void *sc)
 				continue;
 			n = nr[lru] > SWAP_CLUSTER_MAX ? SWAP_CLUSTER_MAX : nr[lru];
 			nr[lru] -= n;
-			scans += n;
+			atomic_long_add(n, &scans);
 			if (lru == 1 || lru == 3) {
 				unsigned int bit = (lru == 3) ? 1u : 0u;
 				unsigned int bits = *(unsigned int *)((char *)sc + SC_BITS);
@@ -208,7 +216,7 @@ static noinline void my_shrink_lruvec(void *lruvec, void *sc)
 		if (g_cond_resched)
 			g_cond_resched();
 	}
-	reclaimed_pages = *(unsigned long *)((char *)sc + SC_NR_RECLAIMED) - r0;
+	atomic_long_set(&reclaimed_pages, *(unsigned long *)((char *)sc + SC_NR_RECLAIMED) - r0);
 	atomic_dec(&inflight);
 }
 
@@ -223,7 +231,7 @@ static u32 br(u32 insn_addr, unsigned long dest, unsigned long src)
 
 static noinline void my_sn_memcgs(void *pgdat, void *sc)
 {
-	sn_calls++;
+	atomic_long_inc(&sn_calls);
 	if (sn_boost)
 		*(s8 *)((char *)sc + 0x2b) = 0;	/* sc->priority */
 	sn_orig_fn(pgdat, sc);
@@ -239,6 +247,8 @@ static int sn_patch_on(void)
 
 	if (sn_patched)
 		return 0;
+	if (num_online_cpus() > 1 && !allow_smp)
+		return -EPERM;
 	if (!sn_target || !do_patch)
 		return -EINVAL;
 	sn_orig0 = *(volatile u32 *)sn_target;
@@ -292,6 +302,8 @@ static int patch_on(void)
 
 	if (hooked)
 		return 0;
+	if (num_online_cpus() > 1 && !allow_smp)
+		return -EPERM;
 	if (!target || !do_patch)
 		return -EINVAL;
 	orig0 = *(volatile u32 *)target;
@@ -325,16 +337,17 @@ static int patch_off(void)
 static ssize_t v_read(struct file *f, char __user *buf, size_t len, loff_t *off)
 {
 	(void)f;
+	mutex_lock(&kbuf_lock);
 	vp = vbuf;
 	put_("vmscan_hook target=");
 	putdec_((long)target);
 	put_(" hooked="); putdec_(hooked);
-	put_(" calls="); putdec_((long)calls);
-	put_(" scans="); putdec_((long)scans);
-	put_(" sn_hooked="); putdec_(sn_patched); put_(" sn_calls="); putdec_((long)sn_calls); put_(" sn_boost="); putdec_(sn_boost);
-	put_(" reclaimed="); putdec_((long)reclaimed_pages); put_(" moved="); putdec_((long)moved); put_(" compound="); putdec_((long)compound); put_(" buckets="); putdec_((long)sb[0]); put_(","); putdec_((long)sb[1]); put_(","); putdec_((long)sb[2]); put_(","); putdec_((long)sb[3]); put_(" ttl_ms="); putdec_((long)ttl_ms);
+	put_(" calls="); putdec_(atomic_long_read(&calls));
+	put_(" scans="); putdec_(atomic_long_read(&scans));
+	put_(" sn_hooked="); putdec_(sn_patched); put_(" sn_calls="); putdec_(atomic_long_read(&sn_calls)); put_(" sn_boost="); putdec_(sn_boost);
+	put_(" reclaimed="); putdec_(atomic_long_read(&reclaimed_pages)); put_(" moved="); putdec_((long)moved); put_(" compound="); putdec_((long)compound); put_(" buckets="); putdec_((long)sb[0]); put_(","); putdec_((long)sb[1]); put_(","); putdec_((long)sb[2]); put_(","); putdec_((long)sb[3]); put_(" ttl_ms="); putdec_((long)ttl_ms);
 	put_("\n");
-	return simple_read_from_buffer(buf, len, off, vbuf, (size_t)(vp - vbuf));
+	{ long ret = simple_read_from_buffer(buf, len, off, vbuf, (size_t)(vp - vbuf)); mutex_unlock(&kbuf_lock); return ret; }
 }
 
 static ssize_t v_write(struct file *f, const char __user *ubuf, size_t len, loff_t *ppos)
@@ -347,6 +360,7 @@ static ssize_t v_write(struct file *f, const char __user *ubuf, size_t len, loff
 	n = simple_write_to_buffer(tmp, sizeof(tmp) - 1, ppos, ubuf, len);
 	if (n < 0)
 		return n;
+	if ((size_t)n < (size_t)len) return -EINVAL; /* overlong proc write line */
 	tmp[n] = 0;
 	if (tmp[0] != '0' && !allow_patch)
 		return -EPERM;
@@ -364,7 +378,7 @@ static ssize_t v_write(struct file *f, const char __user *ubuf, size_t len, loff
 		sn_patch_off();
 		rc = patch_off();
 	}
-	return rc ? rc : n;
+	return rc ? rc : (ssize_t)len;
 }
 
 static const struct proc_ops v_pops = { .proc_read = v_read, .proc_write = v_write };

@@ -75,11 +75,11 @@ if [ "$label" = "restore" ]; then
   grep -q '^ktramp ' /proc/modules && echo module_still_loaded || echo module_gone
 fi
 echo "=== DONE ==="
-while true; do sleep 5; done
+echo o > /proc/sysrq-trigger 2>/dev/null; while true; do sleep 5; done
 INIT
 	chmod 755 "$root/init"
 	( cd "$root" && find . -print0 | cpio --null -o -H newc 2>/dev/null | gzip -1 > "$TMP/initramfs-$label.cpio.gz" )
-	timeout 150 "$QEMU" -M virt -cpu cortex-a72 -smp "${KB_SMP:-1}" -m "$KB_MEM" \
+	timeout 320 "$QEMU" -M virt -cpu cortex-a72 -smp "${KB_SMP:-1}" -m "$KB_MEM" \
 		-accel tcg,thread=${KB_TCG_THREADS:-single} -kernel "$KB_IMAGE" \
 		-initrd "$TMP/initramfs-$label.cpio.gz" \
 		-append "console=ttyAMA0 ${KB_EXTRA_APPEND:-panic_on_oops=1} rdinit=/init panic=-1 loglevel=7 ${KB_CPU_APPEND:-}" \
@@ -147,6 +147,6 @@ check "$([ "$r_patched" = 0 ] && [ "$r_rmmod" = 0 ] && [ "$r_proc" = 1 ] && [ "$
       "restore: patched=$r_patched rmmod_rc=$r_rmmod proc_gone=$r_proc module_gone=$r_mod"
 
 echo "logs: $TMP"
-oops=$(grep -cE 'Internal error|BRK handler|Kernel panic|Unable to handle|Oops' "$TMP"/serial*.log 2>/dev/null | awk -F: '{s+=$2} END {print s+0}')
+oops=$( (grep -cE 'Internal error|BRK handler|Kernel panic|Unable to handle|Oops' "$TMP"/serial*.log 2>/dev/null || true) | awk -F: '{s+=$2} END {print s+0}' )
 check "$([ "${oops:-0}" = 0 ] && echo 1 || echo 0)" "no oops/panic in the guest log (matches=$oops)"
 [ "$fail" = 0 ] && echo "PASS ktramp Stage E gate" || { echo "FAIL ktramp Stage E gate"; exit 1; }

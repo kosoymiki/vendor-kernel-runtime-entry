@@ -1,13 +1,49 @@
-# sched_track — BACKPORT-7.4 runtime module
+# sched_track — F-006 scheduler switch counters (sched_ext baseline)
 
-> 🚧 Active development — part of a library that grows regularly. New
+> 🚧 **Active development** — part of a library that grows regularly. New
 > modules and stages land as they pass their QEMU gates; interfaces and
 > evidence are updated together.
 
-F-006 sched observability: finish_task_switch/__schedule counters (5.10 has no sched_ext). Hooks real 5.10 kernel symbols via kprobes (resolved through
-kallsyms), keeps side-table counters, exposes them read-only at
-/proc/sched_track (write 0 resets counters). No kernel text is patched and no
-behavior changes unless stated here.
+| field | value |
+|---|---|
+| module | `sched_track` |
+| version | `1.0.0` |
+| status | observability |
+| artifact sha256 | `e7668fd56e7b60660adbeeb7bde363a8fcfe43079032037457c5344486ab93e9` |
+| gate | `tests/qemu_probe_gate.sh` |
+| track | [`docs/BACKPORT-7.4.md`](../../docs/BACKPORT-7.4.md) |
 
-Track: docs/BACKPORT-7.4.md. Gate: tests/qemu_probe_gate.sh on the stock
-Image, then one-by-one ksud insmod on device under the forensic watcher.
+## What it does
+
+Kprobes on `finish_task_switch` (the first argument `prev` is `x0` on the vendor
+5.10 signature `static struct rq *finish_task_switch(struct task_struct *prev)`) and
+`__schedule`; keeps switch counters and the last outgoing task pointer/comm.
+
+## Control surface
+
+```sh
+cat /proc/sched_track     # finish_switch / schedule counters, last_prev/last_comm, hooks
+echo 0 > /proc/sched_track
+```
+
+## Build and gates
+
+- build: `tools/build_unified_module.sh` (target `sched_track`, embedded in the unified `module.zip`)
+- probe gate: `tests/qemu_probe_gate.sh` on the stock Image
+- SMP stress gate: `tests/qemu_smp_stress_gate.sh` (4 vCPU MTTCG, forked load)
+- device: `tests/device_deep_test.sh` (one module per call, synced breadcrumb)
+- static hook audit: `node tools/audit_hook_safety.mjs`
+
+## Verified evidence
+
+- QEMU probe + SMP stress PASS (`finish_switch` increments under busy sh loops).
+- Device (2026-12-21): `finish_switch=10626 schedule=10394`, `last_prev` valid pointer,
+  `last_comm=swapper/2`; `tests/device_deep_test.sh tracker:sched_track` PASS.
+
+## Limits
+
+- `/sys/kernel/sched_ext` is absent on 5.10; this is the measured baseline for a future
+  sched_ext source port.
+
+The module is built from this tree by `tools/adapt_kernel.sh`; the CFI bridge and the
+per-module scaffolding are described in [`docs/ENTRYPOINTS.md`](../../docs/ENTRYPOINTS.md).

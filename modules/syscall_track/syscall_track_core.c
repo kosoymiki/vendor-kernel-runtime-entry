@@ -16,6 +16,7 @@
 #include <linux/proc_fs.h>
 #include <linux/uaccess.h>
 #include <linux/kprobes.h>
+#include <linux/mutex.h>
 #include <linux/atomic.h>
 
 typedef unsigned long (*kallsyms_fn)(const char *);
@@ -50,6 +51,7 @@ static atomic_long_t c_unresolved = ATOMIC_LONG_INIT(0);
 
 static char kbuf[1024];
 static char *kp, *kend = kbuf + sizeof(kbuf) - 1;
+static DEFINE_MUTEX(kbuf_lock);
 static void putc(char c) { if (kp < kend) *kp++ = c; *kp = 0; }
 static void put(const char *s) { while (*s) putc(*s++); }
 static void puthex(unsigned long v)
@@ -96,6 +98,7 @@ static ssize_t sc_read(struct file *f, char __user *buf, size_t len, loff_t *off
 {
 	int i;
 	(void)f;
+	mutex_lock(&kbuf_lock);
 	kp = kbuf;
 	put("syscall_track unresolved=");
 	putdec((long)atomic_long_read(&c_unresolved));
@@ -113,8 +116,12 @@ static ssize_t sc_read(struct file *f, char __user *buf, size_t len, loff_t *off
 		put("\n");
 	}
 	put("write 0=reset counters\n");
-	if (!k_srb) return -EIO;
-	return k_srb(buf, len, off, kbuf, (size_t)(kp - kbuf));
+	if (!k_srb) { mutex_unlock(&kbuf_lock); return -EIO; }
+	{
+		long ret = k_srb(buf, len, off, kbuf, (size_t)(kp - kbuf));
+		mutex_unlock(&kbuf_lock);
+		return ret;
+	}
 }
 
 static ssize_t sc_write(struct file *f, const char __user *ubuf, size_t len, loff_t *pp)
@@ -123,12 +130,13 @@ static ssize_t sc_write(struct file *f, const char __user *ubuf, size_t len, lof
 	(void)f;
 	if (!k_swb) return -EIO;
 	n = k_swb(tmp, sizeof(tmp) - 1, pp, ubuf, len);
-	if (n < 0) return n;
+	if (n < 0) return (ssize_t)len;
+	if ((size_t)n < (size_t)len) return -EINVAL; /* overlong proc write line */
 	tmp[n] = 0;
 	if (tmp[0] == '0') {
 		for (i = 0; i < NSW; i++) atomic_long_set(&sys_hits[i], 0);
 	}
-	return n;
+	return (ssize_t)len;
 }
 
 static const struct proc_ops sc_pops = { .proc_read = sc_read, .proc_write = sc_write };

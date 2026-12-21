@@ -1,25 +1,61 @@
 # kpatch — text-patch probe
 
 > 🚧 **Active development** — part of a library that grows regularly. New
-> modules, stages and target profiles land as they pass their QEMU gates;
-> interfaces and evidence are updated together.
+> modules and stages land as they pass their QEMU gates; interfaces and
+> evidence are updated together.
 
-Proof that the entry can replace a live kernel function and restore it:
+| field | value |
+|---|---|
+| module | `kpatch` |
+| version | `1.0.3` |
+| status | probe |
+| artifact sha256 | `6c866457d0d5d14472f9410361df94fa0e9d28fed952cc4e08641202ef328e18` |
+| gate | `tests/qemu_probe_gate.sh` |
+| track | [`docs/BACKPORT-7.4.md`](../../docs/BACKPORT-7.4.md) |
 
-- resolve `aarch64_insn_patch_text_nosync`, `__arm64_sys_getpid`, kallsyms and
-  proc helpers through kprobe;
-- save the first two instructions of `__arm64_sys_getpid`;
-- patch to `mov w0,#0; ret` via `/proc/kpatch` write `1`;
-- verify `getpid()` returns 0;
-- restore original instructions via write `0`.
+## What it does
 
-Artifact: `kpatch.ko` 1.0.2, sha256
-`e40315d53f0ed1dd66a826077667cabe629b52172b577eaf7584bb1c301dbae7`, gated by
-`tests/qemu_probe_gate.sh`.
+Proves the entry can replace a live kernel function body and restore it: resolves
+`aarch64_insn_patch_text_nosync` and `__arm64_sys_getpid` through kprobe, saves the first
+two instructions, patches them to `mov w0,#0; ret` on `/proc/kpatch` write `1`, then
+restores them on write `0`.
 
-**Reference evidence (QEMU, exact Image):** before `getpid=114`, patched `0`,
-restored `118` (`$PREFIX/tmp/kpatch2-1794330412/q.log`). This is a probe, not a
-stable patch framework.
+## Control surface
+
+```sh
+cat /proc/kpatch          # target, patched, orig0/orig1, cur0
+echo 1 > /proc/kpatch     # patch  (refused with -EPERM on SMP unless allow_smp=1)
+echo 0 > /proc/kpatch     # restore (always allowed)
+```
+
+## Build and gates
+
+- build: `tools/build_unified_module.sh` (target `kpatch`, embedded in the unified `module.zip`)
+- probe gate: `tests/qemu_probe_gate.sh` on the stock Image
+- SMP stress gate: `tests/qemu_smp_stress_gate.sh` (4 vCPU MTTCG, forked load)
+- device: `tests/device_deep_test.sh` (one module per call, synced breadcrumb)
+- static hook audit: `node tools/audit_hook_safety.mjs`
+
+## Verified evidence
+
+- QEMU probe gate PASS (`getpid 114 -> 0 -> 118`); SMP stress gate PASS with
+  `*_GUARD_OK` (write returns EPERM, `patched=0`).
+- Device: `tests/device_deep_test.sh old_kpatch` PASS — SMP patch refused (rc=1,
+  `patched=0`), module reloaded with defaults.
+
+## Limits
+
+- `allow_smp=0` default: the two-step `nosync` patch is refused when
+  `num_online_cpus() > 1`; it is a single-CPU QEMU probe, not a device patch framework.
+- Write handler returns the original count so busybox `full_write` never retries half
+  lines into the buffer.
+
+The module is built from this tree by `tools/adapt_kernel.sh`; the CFI bridge and the
+per-module scaffolding are described in [`docs/ENTRYPOINTS.md`](../../docs/ENTRYPOINTS.md).
+
+---
+
+## Stage records (kept from earlier releases)
 
 ## Safety
 

@@ -63,10 +63,12 @@ if [ "$KB_MODVERSIONS" = 1 ]; then
       --symbols "$T/symbols.txt" --link-base "$LINK_BASE" --out "$KERNEL_OUT/Module.symvers"
   fi
 fi
+LD_ARG=()
+[ -n "${KB_LD:-}" ] && LD_ARG=("LD=$KB_LD")
 make -C "$KERNEL_SRC" O="$KERNEL_OUT" ARCH=arm64 LLVM=1 \
   CROSS_COMPILE="${CROSS_COMPILE:-aarch64-linux-gnu-}" \
   KCFLAGS="-Wno-error $MODULE_CFLAGS" HOSTCFLAGS=-Wno-error \
-  KBUILD_MODPOST_WARN=1 KB_CFI="$KB_CFI" -j"$JOBS" M="$MODULE_SRC" modules
+  KBUILD_MODPOST_WARN=1 KB_CFI="$KB_CFI" "${LD_ARG[@]}" -j"$JOBS" M="$MODULE_SRC" modules
 KO=$MODULE_SRC/$MODNAME.ko; [ -f "$KO" ] || die "expected $KO"
 python3 "$ROOT/tools/fix_symtab_shndx.py" "$KO"
 KB_IMAGE="$KERNEL_IMAGE" KB_KALLSYMS="$KALLSYMS" KB_VERMAGIC="$VERMAGIC" \
