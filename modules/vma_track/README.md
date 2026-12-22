@@ -7,9 +7,9 @@
 | field | value |
 |---|---|
 | module | `vma_track` |
-| version | `1.0.0` |
+| version | `1.0.1` |
 | status | observability |
-| artifact sha256 | `62b0ba26f8fa82b95683b9e5abf7614a7b19df9290efa1c308013dbfd228aefa` |
+| artifact sha256 | `f2f36b5f16dde381423a5cabc94276339b38973a389d6b5dfbfdf78af53e59d4` |
 | gate | `tests/qemu_probe_gate.sh` |
 | track | [`docs/BACKPORT-7.4.md`](../../docs/BACKPORT-7.4.md) |
 

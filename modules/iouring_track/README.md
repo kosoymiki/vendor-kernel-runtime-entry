@@ -7,9 +7,9 @@
 | field | value |
 |---|---|
 | module | `iouring_track` |
-| version | `1.0.0` |
+| version | `1.0.1` |
 | status | observability |
-| artifact sha256 | `fb89758e7f938744fe2999002b67e0505c93a6e0da321c3db8949504ed14ea6a` |
+| artifact sha256 | `bf72def5e34c5f4a451102a357fef6071462a5d6e7471072514f8d8d68d29768` |
 | gate | `tests/qemu_probe_gate.sh` |
 | track | [`docs/BACKPORT-7.4.md`](../../docs/BACKPORT-7.4.md) |
 

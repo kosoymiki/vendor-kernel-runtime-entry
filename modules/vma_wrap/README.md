@@ -7,9 +7,9 @@
 | field | value |
 |---|---|
 | module | `vma_wrap` |
-| version | `1.0.0` |
+| version | `1.0.1` |
 | status | deep entry |
-| artifact sha256 | `73b14d1925665561c861681e802bba486633ae053a12a48765af9b80fd1ac208` |
+| artifact sha256 | `2fec9349b6d2bc1e316cefd8402c2a3d9ac7f918347de15a9f7aeecf31886bf7` |
 | gate | `tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh` |
 | track | [`docs/BACKPORT-7.4.md`](../../docs/BACKPORT-7.4.md) |
 

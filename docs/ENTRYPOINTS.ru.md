@@ -15,7 +15,7 @@ stock Image; это не обещание для любого ядра.
 | procfs/sysfs | `proc_create`/params | **доказано** | status/control | `/proc/kbootstrap`, `/proc/kpatch`, `/proc/mglru_probe` |
 | kretprobe return override | `KPROBES=y` | **доказано** | entry хранит аргументы, return-handler читает/правит `x0` | `landlock_mod` LSM allowlist (устройство `allowed=55 denied=21`) |
 | CFI canonical jump-table stub | `CONFIG_CFI_CLANG` | **доказано** | kernel-callback указатели из модуля — через `<fn>.cfi_jt` | `sched_policy` `delayed_work_timer_fn.cfi_jt` (QEMU SMP `applies=142`) |
-| SMP stress gate | QEMU MTTCG | **доказано** | 4 vCPU форк-стрессор mmap/open/sched + скан crash-сигнатур | 19/19 модулей PASS; поймал 5 дефектов в ревью 2026-12-21 |
+| SMP stress gate | QEMU MTTCG | **доказано** | 4 vCPU форк-стрессор mmap/open/sched + скан crash-сигнатур | 20/20 модулей PASS (19/19 на ревью 2026-12-21, где поймал 5 дефектов) |
 | BPF | `BPF_SYSCALL/EVENTS/JIT` | **только observe** | tracing; verifier | config; не arbitrary code |
 | ftrace function tracer | `FUNCTION_TRACER/DYNAMIC_FTRACE` | **закрыто** | — | config отсутствует |
 | livepatch | `LIVEPATCH` | **закрыто** | — | config отсутствует |
@@ -130,10 +130,11 @@ Runtime-entry покрывает пять «глубоких» F-строк. К�
 | F-строка | модуль | точка входа | механизм | проверено |
 |---|---|---|---|---|
 | F-002 | `vma_wrap` | kretprobe `do_mmap` | аргументы входа + возврат в 64-слотовое shadow-кольцо (seqlock на слот) | QEMU SMP PASS; устройство `wraps=1793` |
-| F-003 | `damon_ctl` | `/proc/damon_ctl` | штатные sysfs-параметры `damon_reclaim` через `filp_open`/`kernel_write` | устройство `min_age 60000000` применён+восстановлен, `writes_ok=3` |
+| F-003 | `damon_ctl` | `/proc/damon_ctl` | все 21 sysfs-параметр `damon_reclaim` через `filp_open`/`kernel_write` | устройство `params=21 rw=15 ro=6`, `writes_ok=6 reads_ok=2` |
 | F-006 | `sched_policy` | kprobe `finish_task_switch` (`prev`=x0) | кольцо task-ref (8) + self-polling `delayed_work` → `set_user_nice`; таймер через `delayed_work_timer_fn.cfi_jt` | QEMU SMP `applies=142`; устройство `applies=15` |
 | F-008 | `landlock_mod` | kretprobe `security_file_open` + `selinux_file_open` | override возврата в `-EACCES` для target comm вне boundary-aware allowlist; `/proc/landlock_mod` exempt | устройство `allowed=55 denied=21`, scoped-sh deny |
-| F-011 | `cachestat_mod` | `/proc/cachestat_mod` | учёт диапазона через `pagecache_get_page` + `PageUptodate/PageDirty/PageWriteback` (слот 451 вне таблицы — честно) | устройство `present=8 uptodate=8` |
+| F-011 | `cachestat_mod` | `/proc/cachestat_mod` | полный порт 7.4 `filemap_cachestat` + `cs_xas_get_order` + `workingset_test_recent` (hugetlbfs `-EOPNOTSUPP`) | QEMU `nr_cache=4096 nr_dirty=1 nr_evicted=4096`; устройство PASS | |
+| F-014 | `tcp_md5` | 8 stop_machine prologue-трамплинов + netfilter `NF_INET_LOCAL_IN` | собственный бэкпорт RFC 2385 MD5SIG (порт 7.4) при `CONFIG_TCP_MD5SIG=n`; таблица ключей `/proc/tcp_md5`, инертен до `enable` | QEMU-гейт PASS; устройство `fails=0 tx_signed=19 rx_ok=20 rx_bad=2` (только IPv4/MD5) |
 
 Override возврата возможен только через **kretprobe**: kprobe `post_handler` на входе
 функции выполняется после первой инструкции и видит аргументы (`x0` = `struct file *`),
@@ -145,4 +146,4 @@ Override возврата возможен только через **kretprobe**
 Тулинг гейтов, добавленный с глубокими модулями: `tests/qemu_smp_stress_gate.sh` (4 vCPU
 MTTCG, `tests/stress_guest.c`), `tests/device_deep_test.sh` (один модуль за вызов с
 синхронизируемым breadcrumb), `tests/run_qemu_gates.sh`, `tools/audit_hook_safety.mjs`
-(статический линтер hook-безопасности; `files=21 violations=0`).
+(статический линтер hook-безопасности; `files=22 violations=0`).

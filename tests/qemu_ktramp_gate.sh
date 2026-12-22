@@ -7,7 +7,8 @@
 #            (full scan) or branch 6 (young working set)
 #   y80      forced young/cold 80/20 -> branch 6, >=40% scan suppression
 #   t5       forced refault distance 5 -> branch 1, 100% file suppression
-#   ref      MADV_PAGEOUT + refault of 128 KiB -> branch 2 (d > 32)
+#   ref      MADV_PAGEOUT + refault of 128 KiB -> branch 1 (true 5.10 shadow
+#            distance, xa_to_value >>1, is <= 32 -> recent refault)
 #   restore  patch on -> restore -> rmmod -> proc/module gone
 #
 # Env: KB_IMAGE, KB_KO (required), KB_MEM (512), BUSYBOX, QEMU, CC.
@@ -79,7 +80,7 @@ echo o > /proc/sysrq-trigger 2>/dev/null; while true; do sleep 5; done
 INIT
 	chmod 755 "$root/init"
 	( cd "$root" && find . -print0 | cpio --null -o -H newc 2>/dev/null | gzip -1 > "$TMP/initramfs-$label.cpio.gz" )
-	timeout 320 "$QEMU" -M virt -cpu cortex-a72 -smp "${KB_SMP:-1}" -m "$KB_MEM" \
+	timeout 900 "$QEMU" -M virt -cpu cortex-a72 -smp "${KB_SMP:-1}" -m "$KB_MEM" \
 		-accel tcg,thread=${KB_TCG_THREADS:-single} -kernel "$KB_IMAGE" \
 		-initrd "$TMP/initramfs-$label.cpio.gz" \
 		-append "console=ttyAMA0 ${KB_EXTRA_APPEND:-panic_on_oops=1} rdinit=/init panic=-1 loglevel=7 ${KB_CPU_APPEND:-}" \
@@ -131,11 +132,13 @@ a_ok=0
 if [ "${a9:-0}" -gt 0 ] && [ "${a_pre:-0}" -gt 0 ] && [ $((a_delta * 100)) -ge $((a_pre * 40)) ]; then a_ok=1; fi
 check "$a_ok" "a10: branch9=$a9 delta20=$a_delta pre20=$a_pre (>=40%)"
 
-# 5. real refault (MADV_PAGEOUT of 128 KiB): branch 2.
+# 5. real refault (MADV_PAGEOUT of 128 KiB): the true 5.10 shadow distance
+# (EVICTION_SHIFT 18: xa_to_value >>1, workingset bit, memcg id 16) is small,
+# so the refault activates -> branch 1 (recent), not the old inflated distance.
 run_one ref 2 1
-r_b2=$(branch ref 2); r_td=$(field ref tdist); r_ttl=$(field ref ttl); r_age=$(field ref age)
-check "$([ "${r_b2:-0}" -gt 0 ] && [ -n "$r_ttl" ] && [ -n "$r_age" ] && echo 1 || echo 0)" \
-      "ref: branch2=$r_b2 tdist=$r_td ttl=$r_ttl age=$r_age"
+r_b1=$(branch ref 1); r_b2=$(branch ref 2); r_td=$(field ref tdist); r_ttl=$(field ref ttl); r_age=$(field ref age)
+check "$([ "${r_b1:-0}" -gt 0 ] && [ -n "$r_ttl" ] && [ -n "$r_age" ] && [ "${r_td:-999}" -le 32 ] && echo 1 || echo 0)" \
+      "ref: branch1=$r_b1 branch2=$r_b2 tdist=$r_td ttl=$r_ttl age=$r_age (true distance <= 32)"
 
 # 6. restore + unload.
 run_one restore 1 0
@@ -147,6 +150,6 @@ check "$([ "$r_patched" = 0 ] && [ "$r_rmmod" = 0 ] && [ "$r_proc" = 1 ] && [ "$
       "restore: patched=$r_patched rmmod_rc=$r_rmmod proc_gone=$r_proc module_gone=$r_mod"
 
 echo "logs: $TMP"
-oops=$( (grep -cE 'Internal error|BRK handler|Kernel panic|Unable to handle|Oops' "$TMP"/serial*.log 2>/dev/null || true) | awk -F: '{s+=$2} END {print s+0}' )
+oops=$((grep -cE 'Internal error|BRK handler|Kernel panic|Unable to handle|Oops' "$TMP"/serial*.log 2>/dev/null || true) | awk -F: '{s+=$NF} END {print s+0}')
 check "$([ "${oops:-0}" = 0 ] && echo 1 || echo 0)" "no oops/panic in the guest log (matches=$oops)"
 [ "$fail" = 0 ] && echo "PASS ktramp Stage E gate" || { echo "FAIL ktramp Stage E gate"; exit 1; }

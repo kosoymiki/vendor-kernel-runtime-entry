@@ -7,9 +7,9 @@
 | field | value |
 |---|---|
 | module | `sched_track` |
-| version | `1.0.0` |
+| version | `1.0.1` |
 | status | observability |
-| artifact sha256 | `e7668fd56e7b60660adbeeb7bde363a8fcfe43079032037457c5344486ab93e9` |
+| artifact sha256 | `5ef7443414c4d4f660703dd7f0c463d6fc79cc0bb3c84dae4919a2bc985bb69e` |
 | gate | `tests/qemu_probe_gate.sh` |
 | track | [`docs/BACKPORT-7.4.md`](../../docs/BACKPORT-7.4.md) |
 

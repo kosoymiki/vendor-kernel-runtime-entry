@@ -23,15 +23,19 @@ typedef void (*proc_remove_fn)(struct proc_dir_entry *);
 typedef long (*srb_fn)(void __user *, size_t, loff_t *, const void *, size_t);
 typedef long (*swb_fn)(void *, size_t, loff_t *, const void __user *, size_t);
 
-#define NHOOKS 3
+#define NHOOKS 4
 static kallsyms_fn kln_fn;
 static proc_remove_fn k_remove;
 static srb_fn k_srb;
 static swb_fn k_swb;
 static struct proc_dir_entry *pde;
 
+/* Vendor 5.10: mem_cgroup_uncharge is not an out-of-line symbol; the real
+ * uncharge entry points present in kallsyms are __mem_cgroup_uncharge and
+ * obj_cgroup_uncharge. */
 static const char *hook_names[NHOOKS] = {
-	"__mem_cgroup_charge", "__mem_cgroup_try_charge_swap", "mem_cgroup_uncharge"
+	"__mem_cgroup_charge", "__mem_cgroup_try_charge_swap",
+	"__mem_cgroup_uncharge", "obj_cgroup_uncharge"
 };
 static atomic_long_t hook_hits[NHOOKS];
 static atomic_long_t c_unresolved = ATOMIC_LONG_INIT(0);
@@ -141,7 +145,7 @@ static ssize_t m_write(struct file *f, const char __user *ubuf, size_t len, loff
 	(void)f;
 	if (!k_swb) return -EIO;
 	n = k_swb(tmp, sizeof(tmp) - 1, pp, ubuf, len);
-	if (n < 0) return (ssize_t)len;
+	if (n < 0) return n;
 	if ((size_t)n < (size_t)len) return -EINVAL; /* overlong proc write line */
 	tmp[n] = 0;
 	if (tmp[0] == '0') {

@@ -17,7 +17,7 @@ Outputs (assets/):
   roadmap.svg       backport roadmap stages
   evidence.svg      QEMU log card for the trampoline probe
   library.svg       module library cards (grid of every module in versions.json)
-  deep-modules.svg  five deep 7.4 entry points with their measured counters
+  deep-modules.svg  six deep 7.4 entry points with their measured counters
 
 Run:  python3 tools/make_assets.py [--check]
 Check mode parses the produced files and validates geometry/XML only.
@@ -472,8 +472,8 @@ def architecture() -> None:
          ["__cfi_check: ret", "__cfi_jt_init/cleanup", "bti c; b init_module", "trusted module"], VIOLET, "proven"),
         ("3", "Runtime entry", "what the module can actually do inside the kernel",
          ["kprobe/kretprobe", "text patch", "trampoline", "raw payload · procfs"], BLUE, "proven"),
-        ("4", "Module library", "20 versioned modules: observability, probes and 7.4 deep entries",
-         ["20 modules", "8 trackers", "5 deep entries", "unified zip"], GREEN, "growing"),
+        ("4", "Module library", f"{len(META['modules'])} versioned modules: observability, probes and 7.4 deep entries",
+         [f"{len(META['modules'])} modules", "8 trackers", "6 deep entries", "unified zip"], GREEN, "growing"),
     ]
     y0 = 178
     for i, (num, name, sub, chips, color, state) in enumerate(layers):
@@ -626,8 +626,8 @@ def evidence() -> None:
         ("Trampoline", "7 prologue instructions copied, branch back"),
         ("Policy", "wrapper entered by real reclaim: " + str(KT["calls"]) + " calls"),
         ("Rollback", "original entry restored, no rmmod needed"),
-        ("SMP stress", "4 vCPU gate: 19/19 modules PASS"),
-        ("Deep entries", "5/5 device-verified; sched_policy applies=142 in QEMU"),
+        ("SMP stress", "4 vCPU gate: 20/20 modules PASS"),
+        ("Deep entries", "6/6 device-verified; tcp_md5 own 7.4 backport"),
     ]
     for i, (k, v) in enumerate(notes):
         y = 150 + i * 62
@@ -641,7 +641,7 @@ def evidence() -> None:
 
 # --- library --------------------------------------------------------------
 def library() -> None:
-    s = S(1280, 870, "Module library",
+    s = S(1280, 1030, "Module library",
           "Versioned modules shipped by this repository.")
     s.bg()
     s.txt(64, 62, "MODULE LIBRARY", 12, CYAN, "700", spacing="3")
@@ -665,8 +665,8 @@ def library() -> None:
         for j, ln in enumerate(body):
             s.txt(x + 14, y + 100 + j * 15, ln, 9.5, MUTED, mono=False)
 
-    s.rect(64, 812, 1152, 34, 10, fill="#0b1424", stroke="#1e2b45")
-    s.txt(84, 834, "Reference-profile binaries only (RMX3709 5.10.236). Never install a foreign .ko — "
+    s.rect(64, 972, 1152, 34, 10, fill="#0b1424", stroke="#1e2b45")
+    s.txt(84, 994, "Reference-profile binaries only (RMX3709 5.10.236). Never install a foreign .ko — "
                    "rebuild for your own kernel.", 11.5, "#c9d7ea")
     s.save("library.svg")
 
@@ -675,11 +675,11 @@ def library() -> None:
 def deep_modules() -> None:
     ev = META.get("evidence", {}).get("deep", {})
     s = S(1280, 560, "Deep 7.4 entry points",
-          "Five deep modules with their own /proc control surface, inert by default, "
+          "Six deep modules with their own /proc control surface, inert by default, "
           "verified in QEMU SMP and on the reference device.")
     s.bg()
     s.txt(64, 62, "DEEP ENTRY POINTS  ·  BACKPORT-7.4", 12, CYAN, "700", spacing="3")
-    s.txt(64, 100, "Five deep entry points, inert by default", 28, TEXT, "800")
+    s.txt(64, 100, "Six deep entry points, inert by default", 28, TEXT, "800")
     s.txt(64, 130, "Each activates only through its /proc surface; all passed probe + 4 vCPU SMP stress "
                    "gates and one-module device tests.", 13, MUTED)
     cards = [
@@ -698,8 +698,11 @@ def deep_modules() -> None:
         ("cachestat_mod", "F-011", "/proc/cachestat_mod",
          ["pagecache_get_page range", "Page* flag accessors", "slot 451 out of bounds"],
          f"present={ev.get('cachestat_mod', {}).get('present', 8)} uptodate={ev.get('cachestat_mod', {}).get('uptodate', 8)}", GREEN),
+        ("tcp_md5", "F-012", "8 stop_machine trampolines",
+         ["own RFC 2385 MD5SIG port", "CONFIG_TCP_MD5SIG=n", "/proc key table, LOCAL_IN"],
+         f"tx_signed={ev.get('tcp_md5', {}).get('device', {}).get('tx_signed', 19)} rx_ok={ev.get('tcp_md5', {}).get('device', {}).get('rx_ok', 20)}", CYAN),
     ]
-    cw, ch, gx, gy, x0, y0 = 219, 300, 14, 14, 64, 168
+    cw, ch, gx, gy, x0, y0 = 180, 300, 14, 14, 64, 168
     for i, (name, fid, entry, lines, counter, color) in enumerate(cards):
         x, y = x0 + i * (cw + gx), y0
         s.rect(x, y, cw, ch, 16, fill="url(#cardg)")
@@ -712,7 +715,7 @@ def deep_modules() -> None:
         s.rect(x + 16, y + ch - 64, cw - 32, 44, 10, fill="#0b1424", stroke="#1e2b45")
         s.txt(x + 26, y + ch - 37, counter, 10, "#c9d7ea", "600", mono=True)
     s.rect(64, 496, 1152, 40, 12, fill="#0b1424", stroke="#1e2b45")
-    s.txt(84, 521, "QEMU: 20/20 probe gates PASS · 4 vCPU SMP stress 19/19 PASS · device: 18/18 one-module "
+    s.txt(84, 521, "QEMU: 21/21 probe gates PASS · 4 vCPU SMP stress 20/20 PASS · device: 18/18 one-module "
                    "tests PASS (boot 72a72194, no hang).", 12.5, "#c9d7ea")
     s.save("deep-modules.svg")
 
@@ -727,7 +730,7 @@ CHECKS = [
     ("entry-matrix.svg", 1280, 830),
     ("roadmap.svg", 1280, 460),
     ("evidence.svg", 1280, 560),
-    ("library.svg", 1280, 870),
+    ("library.svg", 1280, 1030),
     ("deep-modules.svg", 1280, 560),
 ]
 

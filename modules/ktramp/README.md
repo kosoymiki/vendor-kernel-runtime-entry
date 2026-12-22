@@ -7,9 +7,9 @@
 | field | value |
 |---|---|
 | module | `ktramp` |
-| version | `1.5.2` |
+| version | `1.6.0` |
 | status | experimental |
-| artifact sha256 | `84feb25d9e916d5991f5446a48c3bddd930a85298e0daf136966d04bc29bb74d` |
+| artifact sha256 | `c9ebea2683238227c36db5858531ee5a1908ca3da5c83ccc55988e2effdeae18` |
 | gate | `tests/qemu_ktramp_gate.sh` |
 | track | [`docs/BACKPORT-7.4.md`](../../docs/BACKPORT-7.4.md) |
 
@@ -43,7 +43,7 @@ cat /proc/ktramp          # patched, policy, calls, refaults, res/min/win/ttl, b
 
 ## Verified evidence
 
-- QEMU gates: `tests/qemu_ktramp_gate.sh` (Stage E regimes), Stage K/L/M gates,
+- QEMU gates: `tests/qemu_ktramp_gate.sh` (Stage E regimes), Stage K/L/M/N gates,
   `tests/qemu_probe_gate.sh` + `tests/qemu_smp_stress_gate.sh` PASS.
 - Device (2026-12-21): `tests/device_deep_test.sh old_ktramp` PASS — SMP patch refused
   (rc=1, `patched=0`), module reloaded with defaults; active kprobes work
@@ -111,7 +111,7 @@ PASS ktramp Stage E gate
 ```
 
 Artifact: `ktramp.ko`, sha256
-`84feb25d9e916d5991f5446a48c3bddd930a85298e0daf136966d04bc29bb74d`.
+`c9ebea2683238227c36db5858531ee5a1908ca3da5c83ccc55988e2effdeae18`.
 
 The wrapper is entered by genuine reclaim; the Stage E policy then makes a
 generation-tier decision: cold pages get the full scan (branch 7), a young
@@ -156,6 +156,29 @@ population/rotation and the tiered branch with the floor disabled (`m0`), then
 the 60 s floor deferral (`m60000`, branch 12 and `ttlfloor` growth), then
 restore/unload.
 
+## Stage N — 7.4 lru_gen semantic clock (mode 4)
+
+Mode 4 runs the 7.4 decision core from `mm/vmscan.c` / `mm/workingset.c`
+(pure helpers in `ktramp_policy.h`, unit-tested in `tests/test_policy.c`):
+
+- `should_run_aging()` gates `inc_max_seq()`; `inc_min_seq()` /
+  `try_to_inc_min_seq()` advance the oldest empty generation under the
+  anon/file coupling window (`MAX_NR_GENS=4`, `MIN_NR_GENS=2`).
+- Eviction tokens (`min_seq` at eviction, keyed by the 5.10 shadow
+  timestamp) drive `lru_gen_test_recent`: recent iff
+  `abs_diff(max_seq, token) < MAX_NR_GENS` -> working set protected.
+- `lruvec_is_reclaimable()`: the oldest evictable generation is scanned only
+  after `timestamps[gen] + min_ttl`; otherwise the scan is deferred
+  (branch 12). Accesses tag pages with their generation (`eseq` table).
+- Measured refault distance `0` is a real refault (`has_d`/`lvhas` flag);
+  the 5.10 shadow eviction timestamp decodes with shift 18
+  (`EVICTION_SHIFT`, `xa_to_value >> 1`).
+
+Readback: `sem=inits,aged,recent,stale,ttl_defer seqmax= seqmin=a/f`.
+Gate: `tests/qemu_ktramp_stageN_gate.sh` (clock advance + window invariant
+under real reclaim, 32 refaults classified recent, 60 s `min_ttl` deferral,
+restore/unload).
+
 ## What this proves, and what it does not
 
 **Proves:** a whole kernel function can be redirected to module code that still
@@ -170,8 +193,9 @@ calls the original implementation, then restored. That is the mechanism a 7.4
 - branch reachability beyond ±128 MiB (checked, `-ERANGE` otherwise);
 - full MGLRU parity: the policy runs at `get_scan_count`; a custom reclaim path
   is composed from `kpatch`/`ktramp`/kprobe hooks and side tables, not from a
-  vmscan rebuild. The exact `min_seq/max_seq` clock and per-generation LRU lists
-  remain M4 fidelity work (see `docs/BACKPORT-7.4.md`).
+  vmscan rebuild. Mode 4 ports the 7.4 generation-clock *decisions*; the
+  per-generation LRU lists inside `mm/` remain kernel-build work
+  (see `docs/BACKPORT-7.4.md`).
 
 ## Panic safety (2026-11-11)
 

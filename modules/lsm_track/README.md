@@ -7,9 +7,9 @@
 | field | value |
 |---|---|
 | module | `lsm_track` |
-| version | `1.0.0` |
+| version | `1.0.1` |
 | status | observability |
-| artifact sha256 | `49951e0ad07d6e6be08230f44e93b2ef6aea52e22396e2b4ebc1362bfac498c7` |
+| artifact sha256 | `36d8d89092b0338b7b55eaaa6ffe016ce93adbd558a0e9f1d60f2782187300b5` |
 | gate | `tests/qemu_probe_gate.sh` |
 | track | [`docs/BACKPORT-7.4.md`](../../docs/BACKPORT-7.4.md) |
 

@@ -7,9 +7,9 @@
 | field | value |
 |---|---|
 | module | `mglru_probe` |
-| version | `1.0.7` |
+| version | `1.1.0` |
 | status | experimental |
-| artifact sha256 | `ddfcff85f8307be55d2194f81cc1cd5e69e9649da08a502cf4a4fbb7815537eb` |
+| artifact sha256 | `d42972f8ce04dddcbbf100c9d6cd7ed7b3fc78cfd50d3907a3030b68c725a312` |
 | gate | `tests/qemu_mglru_gate.sh` |
 | track | [`docs/BACKPORT-7.4.md`](../../docs/BACKPORT-7.4.md) |
 
@@ -106,7 +106,7 @@ vs 6834, the opposite direction). The fixed-endpoint `delta/pre` metric lives in
   an `mk_reg` flag; the load/read/rmmod gate is green.
 
 Artifact: `mglru_probe.ko`, sha256
-`ddfcff85f8307be55d2194f81cc1cd5e69e9649da08a502cf4a4fbb7815537eb`.
+`d42972f8ce04dddcbbf100c9d6cd7ed7b3fc78cfd50d3907a3030b68c725a312`.
 
 ## Safety
 

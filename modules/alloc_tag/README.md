@@ -7,9 +7,9 @@
 | field | value |
 |---|---|
 | module | `alloc_tag` |
-| version | `1.0.0` |
+| version | `1.0.1` |
 | status | observability |
-| artifact sha256 | `e400972b4c7709f3d2f336ded6c033e0e418fc03802be93cfe35031574aef3cf` |
+| artifact sha256 | `2c55ba75fcb839d9e7096a47ebb0181cd8cc40d4fd04fe6da22a9f2147563c9e` |
 | gate | `tests/qemu_probe_gate.sh` |
 | track | [`docs/BACKPORT-7.4.md`](../../docs/BACKPORT-7.4.md) |
 

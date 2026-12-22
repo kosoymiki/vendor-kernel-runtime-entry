@@ -42,6 +42,13 @@ path 5.10 и проверяет generation-aware политики через д�
   refault/eviction, 4-bucket гистограмма возраста вытеснений, ветки 8/9
   (старые вытеснения → полный скан, молодые → защита). Детали:
   [`MGLRU-STAGE-G.ru.md`](MGLRU-STAGE-G.ru.md).
+- **Stage N (M5 semantic port, `ktramp` 1.6.0, режим 4):** решающее ядро
+  `lru_gen` 7.4 под реальным reclaim — `should_run_aging()` гейтит
+  `inc_max_seq()`, `inc_min_seq()`/`try_to_inc_min_seq()` двигают самое старое
+  пустое поколение в anon/file coupling-окне, токены вытеснений ведут
+  `lru_gen_test_recent`, `lruvec_is_reclaimable()` держит `min_ttl` по
+  `timestamps[]` поколений. Гейт: `tests/qemu_ktramp_stageN_gate.sh`
+  (`sem=1,3,32,0,0`, `seqmax=6 seqmin=3/3`).
 - kprobe на `mark_page_accessed` заполняет side table поколений (1024 записи).
 
 Mode 5 берёт `scan_control` из `regs[1]` и пишет поле `s8 priority` по оффсету
@@ -97,8 +104,10 @@ Return-handler не срабатывал (`modified=0`, `nmissed=0`): kprobe н�
   [`MGLRU-STAGE-E.ru.md`](MGLRU-STAGE-E.ru.md).
 - **M4 (сделан как Stage F):** per-memcg часы scan-эпох, порог refault по
   окну, young/cold по эпохе. См. [`MGLRU-STAGE-F.ru.md`](MGLRU-STAGE-F.ru.md).
-- **M5 (сделан как Stage G):** адаптивный ttl, ветки возраста, вход
-  кастомного `shrink_lruvec` (`vmscan_hook`), gap-report точности
+- **M5 (сделан как Stage G + Stage N):** адаптивный ttl, ветки возраста,
+  вход кастомного `shrink_lruvec` (`vmscan_hook`); Stage N в режиме 4
+  переносит решения часов поколений/refault/`min_ttl` из 7.4 (сами списки
+  `lru_gen` внутри `mm/` остаются задачей сборки ядра), gap-report точности
   ([`MGLRU-PARITY.ru.md`](MGLRU-PARITY.ru.md)).
 
 ## Как правильно измерять reclaim

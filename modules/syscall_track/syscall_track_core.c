@@ -26,22 +26,47 @@ typedef void (*proc_remove_fn)(struct proc_dir_entry *);
 typedef long (*srb_fn)(void __user *, size_t, loff_t *, const void *, size_t);
 typedef long (*swb_fn)(void *, size_t, loff_t *, const void __user *, size_t);
 
-#define NSW 8
+#define NSW 31
 static kallsyms_fn kln_fn;
 static proc_remove_fn k_remove;
 static srb_fn k_srb;
 static swb_fn k_swb;
 static struct proc_dir_entry *pde;
 
-static const char *sys_names[NSW] = {
-	"__arm64_sys_io_uring_enter",
+/* The complete 7.4 syscall delta vs the vendor 5.10 asm-generic/unistd.h
+ * (31 new __NR_* entries): arm64 wraps each as __arm64_sys_<name>. */
+static const char * const sys_names[NSW] = {
 	"__arm64_sys_cachestat",
 	"__arm64_sys_epoll_pwait2",
+	"__arm64_sys_fchmodat2",
+	"__arm64_sys_fchroot",
+	"__arm64_sys_file_getattr",
+	"__arm64_sys_file_setattr",
+	"__arm64_sys_futex_requeue",
+	"__arm64_sys_futex_wait",
 	"__arm64_sys_futex_waitv",
-	"__arm64_sys_mseal",
-	"__arm64_sys_map_shadow_stack",
+	"__arm64_sys_futex_wake",
+	"__arm64_sys_getxattrat",
+	"__arm64_sys_landlock_add_rule",
 	"__arm64_sys_landlock_create_ruleset",
+	"__arm64_sys_landlock_restrict_self",
+	"__arm64_sys_listmount",
+	"__arm64_sys_listns",
+	"__arm64_sys_listxattrat",
+	"__arm64_sys_lsm_get_self_attr",
+	"__arm64_sys_lsm_list_modules",
+	"__arm64_sys_lsm_set_self_attr",
+	"__arm64_sys_map_shadow_stack",
+	"__arm64_sys_memfd_secret",
+	"__arm64_sys_mount_setattr",
+	"__arm64_sys_mseal",
+	"__arm64_sys_open_tree_attr",
+	"__arm64_sys_quotactl_fd",
+	"__arm64_sys_removexattrat",
+	"__arm64_sys_rseq_slice_yield",
 	"__arm64_sys_set_mempolicy_home_node",
+	"__arm64_sys_setxattrat",
+	"__arm64_sys_statmount",
 };
 static atomic_long_t sys_hits[NSW];
 static unsigned long sys_addr[NSW];
@@ -49,7 +74,7 @@ static int regflag[NSW];
 static struct kprobe kps[NSW];
 static atomic_long_t c_unresolved = ATOMIC_LONG_INIT(0);
 
-static char kbuf[1024];
+static char kbuf[3072];
 static char *kp, *kend = kbuf + sizeof(kbuf) - 1;
 static DEFINE_MUTEX(kbuf_lock);
 static void putc(char c) { if (kp < kend) *kp++ = c; *kp = 0; }
@@ -130,7 +155,7 @@ static ssize_t sc_write(struct file *f, const char __user *ubuf, size_t len, lof
 	(void)f;
 	if (!k_swb) return -EIO;
 	n = k_swb(tmp, sizeof(tmp) - 1, pp, ubuf, len);
-	if (n < 0) return (ssize_t)len;
+	if (n < 0) return n;
 	if ((size_t)n < (size_t)len) return -EINVAL; /* overlong proc write line */
 	tmp[n] = 0;
 	if (tmp[0] == '0') {

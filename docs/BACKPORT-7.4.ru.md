@@ -144,12 +144,13 @@ runtime-entry ярус: точные точки 5.10 + side-table учёт. По
 |---|---|---|---|
 | F-002 | `vma_track` | `do_mmap`, `do_munmap`, `__do_munmap`, `exit_mmap` | хуки 1/1/1/1; munmap считается через `__do_munmap` |
 | F-004 | `alloc_tag` | `__alloc_pages_nodemask`, `__free_pages`; 64-слотовый side-table по LR | allocs живьём (1.6M за минуты), unresolved=0 |
-| F-005 | `memcg_track` | `__mem_cgroup_charge`, `__mem_cgroup_try_charge_swap` | charge 4.1M, swap-charge 13491; uncharge unresolved (честно) |
+| F-005 | `memcg_track` | `__mem_cgroup_charge`, `__mem_cgroup_try_charge_swap` | 4 хука resolved, включая uncharge (1.0.1); устройство charge hits 66174→79749 |
 | F-006 | `sched_track` | `finish_task_switch`, `__schedule` | 6.2M/6.4M; sched_ext отсутствует (baseline) |
 | F-007 | `iouring_track` | `__arm64_sys_io_uring_enter/setup` | захуканы, хитов 0 (пользователей io_uring нет) |
 | F-008 | `lsm_track` | `security_*` + `selinux_*` | SELinux считает (829 / 21767); generic-копии холодные из-за LTO |
 | F-009 | `tcp_track` | `tcp_v4_connect`, `inet_csk_accept` | connects 139, accepts 130 |
-| F-011 | `syscall_track` | резолв 7.4-обёрток | io_uring_enter present; 7 штук absent=1 (честно) |
+| F-011 | `syscall_track` | резолв 7.4-обёрток | инвентарь 31 обёртки (1.1.0): 0/31 present на вендоре, честно |
+| F-014 | `tcp_md5` | 8 stop_machine prologue-трамплинов + netfilter `NF_INET_LOCAL_IN` | собственный бэкпорт RFC 2385 MD5SIG при `CONFIG_TCP_MD5SIG=n`; QEMU-гейт PASS (sign/drop), устройство fails=0 tx_signed=19 rx_ok=20; только IPv4/MD5 |
 
 F-010 (Rust), F-012 (drivers), F-013 (arm64) остаются **inventory**:
 это границы тулчейна/исходников, а не runtime-модули; заглушек под них нет.

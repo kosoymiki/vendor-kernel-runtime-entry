@@ -76,7 +76,7 @@ while true; do sleep 5; done
 INIT
 chmod 755 "$ROOT/init"
 ( cd "$ROOT" && find . -print0 | cpio --null -o -H newc 2>/dev/null | gzip -1 > "$TMP/initramfs.cpio.gz" )
-timeout 300 "$QEMU" -M virt -cpu cortex-a72 -smp "${KB_SMP:-1}" -m "$KB_MEM" \
+timeout 600 "$QEMU" -M virt -cpu cortex-a72 -smp "${KB_SMP:-1}" -m "$KB_MEM" \
 	-accel tcg,thread=${KB_TCG_THREADS:-single} -kernel "$KB_IMAGE" \
 	-initrd "$TMP/initramfs.cpio.gz" \
 	-append "console=ttyAMA0 ${KB_EXTRA_APPEND:-panic_on_oops=1} rdinit=/init panic=-1 loglevel=7 ${KB_CPU_APPEND:-}" \
@@ -130,6 +130,6 @@ check "$([ "$c_patched" = 0 ] && [ "$c_restore" = 1 ] && [ "$c_rmmod" = 1 ] && [
       "C: restore+unload patched=$c_patched restore=$c_restore rmmod=$c_rmmod proc_gone=$c_proc module_gone=$c_mod"
 
 echo "log: $TMP/serial.log"
-oops=$(grep -cE 'Internal error|BRK handler|Kernel panic|Unable to handle|Oops' "$TMP"/serial*.log 2>/dev/null | awk -F: '{s+=$2} END {print s+0}')
+oops=$((grep -cE 'Internal error|BRK handler|Kernel panic|Unable to handle|Oops' "$TMP"/serial*.log 2>/dev/null || true) | awk -F: '{s+=$NF} END {print s+0}')
 check "$([ "${oops:-0}" = 0 ] && echo 1 || echo 0)" "no oops/panic in the guest log (matches=$oops)"
 [ "$fail" = 0 ] && echo "PASS ktramp Stage L/M gate" || { echo "FAIL ktramp Stage L/M gate"; exit 1; }

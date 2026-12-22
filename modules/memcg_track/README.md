@@ -7,9 +7,9 @@
 | field | value |
 |---|---|
 | module | `memcg_track` |
-| version | `1.0.0` |
+| version | `1.0.1` |
 | status | observability |
-| artifact sha256 | `60cb619a6450c0fc8f8c20082a9cdce6901c8f8f6b2183d2285e0efdb2fd21b4` |
+| artifact sha256 | `01564fb7bdd62a16bcdb75f4a2382322c9f815263d17991d60e33473f05611c1` |
 | gate | `tests/qemu_probe_gate.sh` |
 | track | [`docs/BACKPORT-7.4.md`](../../docs/BACKPORT-7.4.md) |
 

@@ -187,12 +187,13 @@ is not claimed here.
 |---|---|---|---|
 | F-002 | `vma_track` | kprobes: `do_mmap`, `do_munmap`, `__do_munmap`, `exit_mmap` | hooks 1/1/1/1; munmap counted via `__do_munmap` (vendor syscall path) |
 | F-004 | `alloc_tag` | kprobes: `__alloc_pages_nodemask`, `__free_pages`; 64-slot caller-LR side table | allocs counting live (1.6M within minutes), unresolved=0 |
-| F-005 | `memcg_track` | kprobes: `__mem_cgroup_charge`, `__mem_cgroup_try_charge_swap` | charge hits 4.1M, swap-charge 13491; `mem_cgroup_uncharge` unresolved (honest) |
+| F-005 | `memcg_track` | kprobes: `__mem_cgroup_charge`, `__mem_cgroup_try_charge_swap` | 4 hooks resolved incl. uncharge (1.0.1); device charge hits 66174->79749 |
 | F-006 | `sched_track` | kprobes: `finish_task_switch`, `__schedule` | finish_switch 6.2M, schedule 6.4M; sched_ext still absent (baseline) |
 | F-007 | `iouring_track` | kprobes: `__arm64_sys_io_uring_enter/setup` | hooked 1/1, 0 hits (no io_uring users on device) |
 | F-008 | `lsm_track` | kprobes: `security_file_open`, `security_inode_permission`, `selinux_file_open`, `selinux_inode_permission` | SELinux hooks count (file_open 829, inode_permission 21767); generic copies LTO-cold |
 | F-009 | `tcp_track` | kprobes: `tcp_v4_connect`, `inet_csk_accept` | connects 139, accepts 130 |
-| F-011 | `syscall_track` | kprobes on resolved 7.4 wrappers | io_uring_enter present+hooked; cachestat/epoll_pwait2/futex_waitv/mseal/map_shadow_stack/landlock_create_ruleset/set_mempolicy_home_node absent=1 (honest) |
+| F-011 | `syscall_track` | kprobes on resolved 7.4 wrappers | 31-wrapper inventory (1.1.0): 0/31 present on the vendor kernel, honest; io_uring_enter hooked separately |
+| F-014 | `tcp_md5` | 8 stop_machine prologue trampolines (`tcp_established_options`, `tcp_syn_options`, `tcp_synack_options`, `tcp_options_write`, `tcp_v4_send_check`, ported `tcp_v4_send_synack`, `tcp_v4_send_reset`, `tcp_v4_send_ack`) + netfilter `NF_INET_LOCAL_IN` | own RFC 2385 MD5SIG backport at `CONFIG_TCP_MD5SIG=n`; QEMU gate PASS (sign/drop rules), device fails=0 tx_signed=19 rx_ok=20; IPv4/MD5 only |
 
 F-010 (Rust for Linux), F-012 (drivers) and F-013 (arm64 features) stay
 **inventory**: they are toolchain/source-port boundaries, not runtime

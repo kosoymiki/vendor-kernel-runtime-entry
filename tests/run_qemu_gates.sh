@@ -60,6 +60,7 @@ probe_gate tcp_track tcp_track "0" "tcp_track connects="
 probe_gate vma_track vma_track "0" "vma_track do_mmap="
 probe_gate vma_wrap vma_wrap "0" "vma_wrap attached="
 probe_gate vmscan_hook vmscan_hook "0" "vmscan_hook target="
+probe_gate tcp_md5 tcp_md5 "0" "tcp_md5 active="
 
 LL_SETUP='echo clear > /proc/landlock_mod
 echo "target cat" > /proc/landlock_mod
@@ -93,6 +94,7 @@ smp_gate tcp_track tcp_track "" "" "" "hooks conn=" ""
 smp_gate vma_track vma_track "" "" "" "do_mmap=[1-9]" ""
 smp_gate vma_wrap vma_wrap "allow_patch=1" "$VW_SETUP" "" "wraps=[1-9]" ""
 smp_gate vmscan_hook vmscan_hook "allow_patch=1" "$VH_SETUP" "" "VH_GUARD_OK" ""
+smp_gate tcp_md5 tcp_md5 "allow_patch=1 allow_smp=1" "echo enable > /proc/tcp_md5" "hooks_patched=8" "" ""
 
 echo "QEMU_GATES_TOTAL pass=$PASS fail=$FAIL out=$OUT" >> "$SUM"
 echo "QEMU_GATES_TOTAL pass=$PASS fail=$FAIL out=$OUT"

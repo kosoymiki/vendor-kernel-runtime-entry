@@ -7,9 +7,9 @@
 | field | value |
 |---|---|
 | module | `kpatch` |
-| version | `1.0.3` |
+| version | `1.0.4` |
 | status | probe |
-| artifact sha256 | `6c866457d0d5d14472f9410361df94fa0e9d28fed952cc4e08641202ef328e18` |
+| artifact sha256 | `2e6acd5809e0b8c595389b9132ce5cdfc6b85bb345f64befef1ad527ff8aa723` |
 | gate | `tests/qemu_probe_gate.sh` |
 | track | [`docs/BACKPORT-7.4.md`](../../docs/BACKPORT-7.4.md) |
 

@@ -7,9 +7,9 @@
 | field | value |
 |---|---|
 | module | `landlock_mod` |
-| version | `1.0.0` |
+| version | `1.0.1` |
 | status | deep entry |
-| artifact sha256 | `3ce3c7135410efcd122dd438fcc37859e708dadeee89f50e13b3d1c2df0b8f74` |
+| artifact sha256 | `a9a802718580c4bfc4a06d95dba66d18da905cd0d633c7d89eb8029fe790ffa7` |
 | gate | `tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh` |
 | track | [`docs/BACKPORT-7.4.md`](../../docs/BACKPORT-7.4.md) |
 

@@ -10,7 +10,7 @@
 
 `module.zip` is the **unified** package: every built module (`bin/*.ko`), the load
 manifest (`bin/modules.manifest.tsv`) and the generated library index
-(`bin/library.json`) are embedded in one KernelSU/ReSukiSU module (20 modules in
+(`bin/library.json`) are embedded in one KernelSU/ReSukiSU module (21 modules in
 2.1.0). New modules join the same package — there is no second package.
 
 Install with KernelSU/ReSukiSU:

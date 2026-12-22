@@ -44,6 +44,13 @@ proven entry.
   refault/eviction ratio, 4-bucket eviction-age histogram, policy branches 8/9
   (old evictions -> full scan, young evictions -> protect). Details:
   [`MGLRU-STAGE-G.md`](MGLRU-STAGE-G.md).
+- **Stage N (M5 semantic port, `ktramp` 1.6.0, mode 4):** the 7.4 `lru_gen`
+  decision core under real reclaim — `should_run_aging()` gates
+  `inc_max_seq()`, `inc_min_seq()`/`try_to_inc_min_seq()` advance the oldest
+  empty generation in the anon/file coupling window, eviction tokens drive
+  `lru_gen_test_recent`, and `lruvec_is_reclaimable()` enforces `min_ttl` from
+  per-generation `timestamps[]`. Gate: `tests/qemu_ktramp_stageN_gate.sh`
+  (`sem=1,3,32,0,0`, `seqmax=6 seqmin=3/3`).
 - `mark_page_accessed` kprobe feeds a 1024-entry page-generation side table.
 
 Mode 5 reads `scan_control` from `regs[1]` and writes the `s8 priority` field at
@@ -101,8 +108,10 @@ not comparable across runs; only a fixed-endpoint measurement can settle it.
 - **M4 (landed as Stage F):** per-memcg scan-epoch clock, window-scaled
   refault threshold, young/cold by epoch. See
   [`MGLRU-STAGE-F.md`](MGLRU-STAGE-F.md).
-- **M5 (landed as Stage G):** adaptive ttl, eviction-age branches, custom
-  `shrink_lruvec` entry (`vmscan_hook`), fidelity gap report
+- **M5 (landed as Stage G + Stage N):** adaptive ttl, eviction-age branches,
+  custom `shrink_lruvec` entry (`vmscan_hook`); Stage N mode 4 ports the 7.4
+  generation-clock/refault/`min_ttl` decisions (the `lru_gen` lists inside
+  `mm/` remain kernel-build work), fidelity gap report
   ([`MGLRU-PARITY.md`](MGLRU-PARITY.md)).
 
 ## Measuring reclaim correctly

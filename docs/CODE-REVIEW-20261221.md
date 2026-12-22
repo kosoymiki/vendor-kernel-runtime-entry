@@ -143,3 +143,24 @@ boot `72a72194`, uptime 6941 с, без зависаний): 18/18 режимо�
 6. Паника ловится только на чистых panic-путях (OEM last_kmsg/minidump); hard hang не оставляет
    трейса (нет lockup-детекторов, pstore dmesg-зоны). Для hard hang единственный след —
    breadcrumb + хвосты потоков watcher'а.
+
+## Дополнение 2026-12-22 — follow-up v2.1.1
+
+Находки D1–D20 остаются как написаны. Цикл 2.1.1 перепроверил
+проревьюированную поверхность и исправил то, что нашёл повторный аудит:
+
+- **Off-by-one в декодировании shadow (ktramp):** метка вытеснения в shadow
+  5.10 декодируется сдвигом 18 (`xa_to_value >> 1`, workingset-бит, memcg id
+  16), а не 19. Неверный сдвиг завышал refault-дистанции ~2x (ветка 2 вместо
+  ветки 1); исправлено в `ktramp_policy.h` с unit-тестом.
+- **Измеренный ноль ≠ отсутствие данных (ktramp):** refault-дистанция 0
+  (метка вытеснения == `nonresident_age`) — настоящий refault; `kt_policy_nr`
+  теперь принимает явный флаг `has_d` (`lvhas` на lruvec) вместо трактовки
+  `d==0` как «нет данных».
+- **Новый модуль `tcp_md5` (F-014)** проаудирован по тем же правилам:
+  stop_machine prologue-трамплины с restore при выгрузке, proc-write
+  возвращает count, без аллокаций в atomic-контексте, `/proc/tcp_md5` режим
+  0600, инертен до `enable`. Hook-safety lint: `files=22 violations=0 warnings=0`.
+- **memcg_track:** все 4 хука charge/uncharge теперь резолвятся (две честные
+  unresolved-записи из ревью закрыты).
+- Полный вердикт по модулям для 2.1.1: [`COMPLETENESS-AUDIT-20261222.md`](COMPLETENESS-AUDIT-20261222.md).

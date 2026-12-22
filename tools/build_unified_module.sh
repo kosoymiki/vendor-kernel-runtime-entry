@@ -50,6 +50,7 @@ TARGETS=(
   "mglru_probe|modules/mglru|mglru_probe|mglru_probe|-"
   "vmscan_hook|modules/vmscan_hook|vmscan_hook|vmscan_hook|allow_patch=0"
   "ktramp|modules/ktramp|ktramp|ktramp|allow_patch=0"
+  "tcp_md5|modules/tcp_md5|tcp_md5|tcp_md5|allow_patch=0"
 )
 . "$PROFILE"
 KCFG=${KB_KERNEL_OUT:-$HOME/ae-kernel-build/out}/.config

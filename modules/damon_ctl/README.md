@@ -7,9 +7,9 @@
 | field | value |
 |---|---|
 | module | `damon_ctl` |
-| version | `1.0.0` |
+| version | `1.1.0` |
 | status | deep entry |
-| artifact sha256 | `49cf8d8dd2330de520964fc09e3b72c623d1404f6bcbd358436408caaa16cb9a` |
+| artifact sha256 | `397a337357b3f90558685c29cc453a764083981a5f22a3a2fab60436e85e3a0d` |
 | gate | `tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh` |
 | track | [`docs/BACKPORT-7.4.md`](../../docs/BACKPORT-7.4.md) |
 

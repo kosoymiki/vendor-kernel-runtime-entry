@@ -1,8 +1,8 @@
 {
   "release": {
-    "version": "2.1.0",
-    "versionCode": 17,
-    "date": "2026-12-21"
+    "version": "2.1.1",
+    "versionCode": 18,
+    "date": "2026-12-22"
   },
   "modules": [
     {
@@ -27,142 +27,142 @@
     },
     {
       "name": "kpatch",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "status": "probe",
-      "sha256": "6c866457d0d5d14472f9410361df94fa0e9d28fed952cc4e08641202ef328e18",
+      "sha256": "2e6acd5809e0b8c595389b9132ce5cdfc6b85bb345f64befef1ad527ff8aa723",
       "gate": "tests/qemu_probe_gate.sh",
-      "note": "save, patch, verify, restore of a syscall body; SMP text-patch refused by default",
+      "note": "save, patch, verify, restore of a syscall body; SMP text-patch refused by default; proc write returns errno on error",
       "body": "Save, patch, verify,\nrestore a syscall body;\nSMP guard default off",
       "dir": "modules/kpatch"
     },
     {
       "name": "vma_track",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "status": "observability",
-      "sha256": "62b0ba26f8fa82b95683b9e5abf7614a7b19df9290efa1c308013dbfd228aefa",
+      "sha256": "f2f36b5f16dde381423a5cabc94276339b38973a389d6b5dfbfdf78af53e59d4",
       "gate": "tests/qemu_probe_gate.sh",
-      "note": "kprobes on do_mmap/do_munmap/__do_munmap/exit_mmap: exact VMA lifecycle counters",
+      "note": "kprobes on do_mmap/do_munmap/__do_munmap/exit_mmap: exact VMA lifecycle counters; proc write returns errno on error",
       "body": "VMA lifecycle counters:\ndo_mmap, __do_munmap,\nexit_mmap",
       "dir": "modules/vma_track"
     },
     {
       "name": "alloc_tag",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "status": "observability",
-      "sha256": "e400972b4c7709f3d2f336ded6c033e0e418fc03802be93cfe35031574aef3cf",
+      "sha256": "2c55ba75fcb839d9e7096a47ebb0181cd8cc40d4fd04fe6da22a9f2147563c9e",
       "gate": "tests/qemu_probe_gate.sh",
-      "note": "kprobes on __alloc_pages_nodemask/__free_pages: per-caller LR slot side table + order histogram",
+      "note": "kprobes on __alloc_pages_nodemask/__free_pages: per-caller LR slot side table + order histogram; proc write returns errno on error",
       "body": "Alloc/free caller slots\n+ per-order histogram\n(64-slot side table)",
       "dir": "modules/alloc_tag"
     },
     {
       "name": "memcg_track",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "status": "observability",
-      "sha256": "60cb619a6450c0fc8f8c20082a9cdce6901c8f8f6b2183d2285e0efdb2fd21b4",
+      "sha256": "01564fb7bdd62a16bcdb75f4a2382322c9f815263d17991d60e33473f05611c1",
       "gate": "tests/qemu_probe_gate.sh",
-      "note": "memcg charge-path counters (__mem_cgroup_charge, try_charge_swap; uncharge unresolved)",
-      "body": "Memcg charge counters;\nuncharge honestly\nunresolved on 5.10",
+      "note": "memcg charge-path counters on 4 resolved hooks (__mem_cgroup_charge, __mem_cgroup_try_charge_swap, __mem_cgroup_uncharge, obj_cgroup_uncharge); unresolved=0",
+      "body": "Memcg charge path:\ncharge, swap-charge,\nuncharge, obj-uncharge",
       "dir": "modules/memcg_track"
     },
     {
       "name": "sched_track",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "status": "observability",
-      "sha256": "e7668fd56e7b60660adbeeb7bde363a8fcfe43079032037457c5344486ab93e9",
+      "sha256": "5ef7443414c4d4f660703dd7f0c463d6fc79cc0bb3c84dae4919a2bc985bb69e",
       "gate": "tests/qemu_probe_gate.sh",
-      "note": "finish_task_switch/__schedule counters; prev is x0; sched_ext baseline",
+      "note": "finish_task_switch/__schedule counters; prev is x0; sched_ext baseline; proc write returns errno on error",
       "body": "finish_task_switch and\n__schedule counters\n(sched_ext baseline)",
       "dir": "modules/sched_track"
     },
     {
       "name": "lsm_track",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "status": "observability",
-      "sha256": "49951e0ad07d6e6be08230f44e93b2ef6aea52e22396e2b4ebc1362bfac498c7",
+      "sha256": "36d8d89092b0338b7b55eaaa6ffe016ce93adbd558a0e9f1d60f2782187300b5",
       "gate": "tests/qemu_probe_gate.sh",
-      "note": "security_* and selinux_* file open / inode permission counters",
+      "note": "security_* and selinux_* file open / inode permission counters (4 hooks); proc write returns errno on error",
       "body": "security_* and\nselinux_* open and\ninode permission counters",
       "dir": "modules/lsm_track"
     },
     {
       "name": "tcp_track",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "status": "observability",
-      "sha256": "b74c24b94e49d17f3a5ecf6d6545c99d7268e4eea180a927b21eb83c691d071f",
+      "sha256": "5d65e2035983de7e69347d91fa1fe401a80522b0fe57c94c290dd1cb4d8ca639",
       "gate": "tests/qemu_probe_gate.sh",
-      "note": "tcp_v4_connect, inet_csk_accept, tcp_v4_do_rcv counters; tcp_md5_hash absent (honest)",
+      "note": "tcp_v4_connect, inet_csk_accept, tcp_v4_do_rcv counters; tcp_md5_hook absent (CONFIG_TCP_MD5SIG=n) - MD5 is backported by the tcp_md5 module",
       "body": "TCP connect, accept,\nrcv counters; md5\nabsent on 5.10",
       "dir": "modules/tcp_track"
     },
     {
       "name": "iouring_track",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "status": "observability",
-      "sha256": "fb89758e7f938744fe2999002b67e0505c93a6e0da321c3db8949504ed14ea6a",
+      "sha256": "bf72def5e34c5f4a451102a357fef6071462a5d6e7471072514f8d8d68d29768",
       "gate": "tests/qemu_probe_gate.sh",
-      "note": "__arm64_sys_io_uring_enter/setup counters; argv args from the user pt_regs",
+      "note": "__arm64_sys_io_uring_enter/setup counters; argv args from the user pt_regs; proc write returns errno on error",
       "body": "io_uring enter/setup\ncounters via syscall\nwrappers",
       "dir": "modules/iouring_track"
     },
     {
       "name": "syscall_track",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "status": "observability",
-      "sha256": "96c1f83f51352cdae7120d42d340c7037de02f08641b5946142d7dfa8d86cb9e",
+      "sha256": "b64541515e50fc0a2b256ffeb2dee21625b8eafaeb22e42fddf90c9cbac7b002",
       "gate": "tests/qemu_probe_gate.sh",
-      "note": "7.4 syscall wrapper presence + hit inventory (present/absent honest)",
-      "body": "7.4 syscall wrapper\npresence and hits;\nabsences honest",
+      "note": "full 7.4 syscall delta inventory: 31 wrappers resolved/reported (present/absent honest: 0/31 present on vendor 5.10)",
+      "body": "7.4 delta: 31 syscall\nwrappers present/absent\ninventory",
       "dir": "modules/syscall_track"
     },
     {
       "name": "vma_wrap",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "status": "deep entry",
-      "sha256": "73b14d1925665561c861681e802bba486633ae053a12a48765af9b80fd1ac208",
+      "sha256": "2fec9349b6d2bc1e316cefd8402c2a3d9ac7f918347de15a9f7aeecf31886bf7",
       "gate": "tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh",
-      "note": "kretprobe do_mmap (entry args + return) into a 64-slot shadow VMA ring, per-slot seqlock, atomic slot claim",
+      "note": "kretprobe do_mmap (entry args + return) into a 64-slot shadow VMA ring, per-slot seqlock, atomic slot claim; proc write returns errno on error",
       "body": "kretprobe do_mmap\nshadow VMA ring;\ndetached by default",
       "dir": "modules/vma_wrap"
     },
     {
       "name": "damon_ctl",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "status": "deep entry",
-      "sha256": "49cf8d8dd2330de520964fc09e3b72c623d1404f6bcbd358436408caaa16cb9a",
-      "gate": "tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh",
-      "note": "/proc/damon_ctl drives native damon_reclaim sysfs params via filp_open/kernel_write",
-      "body": "Native DAMON_RECLAIM\nsysfs knobs via\n/proc/damon_ctl",
+      "sha256": "397a337357b3f90558685c29cc453a764083981a5f22a3a2fab60436e85e3a0d",
+      "gate": "tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh + tests/device_deep_test.sh",
+      "note": "full native damon_reclaim parameter surface (21 params: 15 rw set+get, 6 ro get) via filp_open/kernel_read/kernel_write + legacy min_age/aggr/enabled shortcuts; readback after every write",
+      "body": "All 21 native\nDAMON_RECLAIM params\nset + get + legacy",
       "dir": "modules/damon_ctl"
     },
     {
       "name": "landlock_mod",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "status": "deep entry",
-      "sha256": "3ce3c7135410efcd122dd438fcc37859e708dadeee89f50e13b3d1c2df0b8f74",
+      "sha256": "a9a802718580c4bfc4a06d95dba66d18da905cd0d633c7d89eb8029fe790ffa7",
       "gate": "tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh",
-      "note": "kretprobe LSM file-open override: comm-scoped, boundary-aware prefix allowlist, control file exempt",
+      "note": "kretprobe LSM file-open override: comm-scoped, boundary-aware prefix allowlist, control file exempt; proc write returns errno on error",
       "body": "kretprobe LSM allowlist;\ncomm-scoped enforce,\ninert by default",
       "dir": "modules/landlock_mod"
     },
     {
       "name": "sched_policy",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "status": "deep entry",
-      "sha256": "e72e934890c8aad1a5b61067e1ed544a017e61b16b926393931c240e45f92e0d",
+      "sha256": "da563582e01b11cf4978955db80cae2327453e244da129da6e1b2ae0541700b2",
       "gate": "tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh",
-      "note": "kprobe finish_task_switch (prev=x0) ring + self-polling delayed work (cfi_jt stub) applying set_user_nice",
+      "note": "kprobe finish_task_switch (prev=x0) ring + self-polling delayed work (cfi_jt stub) applying set_user_nice; proc write returns errno on error",
       "body": "finish_task_switch\nring + delayed work;\npolicy disabled default",
       "dir": "modules/sched_policy"
     },
     {
       "name": "cachestat_mod",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "status": "deep entry",
-      "sha256": "594af8fc998d351800be8e97fe686f052bfd81305d2569f443ea5c4afcab31aa",
-      "gate": "tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh",
-      "note": "cachestat range accounting via pagecache_get_page + Page* accessors; slot 451 out of bounds honest",
-      "body": "Cachestat range\naccounting via\npagecache_get_page",
+      "sha256": "fe55810494edfec65de54bdb62fdbbda7f4e15947921c4c633e08cbe55cfb1dd",
+      "gate": "tests/qemu_cachestat_gate.sh + tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh",
+      "note": "full 7.4 filemap_cachestat port: RCU xarray walk, xas_get_order port, workingset_test_recent port (nr_evicted/nr_recently_evicted), PAGECACHE marks; pin/unpin; slot 451 out of bounds honest",
+      "body": "7.4 filemap_cachestat:\nxarray walk, order,\nshadow eviction,\nmarks, pin",
       "dir": "modules/cachestat_mod"
     },
     {
@@ -177,12 +177,12 @@
     },
     {
       "name": "mglru_probe",
-      "version": "1.0.7",
+      "version": "1.1.0",
       "status": "experimental",
-      "sha256": "ddfcff85f8307be55d2194f81cc1cd5e69e9649da08a502cf4a4fbb7815537eb",
-      "gate": "tests/qemu_mglru_gate.sh",
-      "note": "reclaim-path kprobes + real priority policy (0x2b), atomic counters, clean rmmod",
-      "body": "Reclaim kprobes,\npriority policy (0x2b),\nclean rmmod",
+      "sha256": "d42972f8ce04dddcbbf100c9d6cd7ed7b3fc78cfd50d3907a3030b68c725a312",
+      "gate": "tests/qemu_mglru_modes_gate.sh + tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh",
+      "note": "modes 1-5 functional (get_scan_count nr[] rewrites for anon/file/aggressive, generation-age priority tier clamp, priority=0); generation clock; sum line; atomic counters; clean rmmod",
+      "body": "Stage A kprobes,\nStage B modes 1-5,\ngeneration clock,\nmodes gate",
       "dir": "modules/mglru"
     },
     {
@@ -197,13 +197,23 @@
     },
     {
       "name": "ktramp",
-      "version": "1.5.2",
+      "version": "1.6.0",
       "status": "experimental",
-      "sha256": "84feb25d9e916d5991f5446a48c3bddd930a85298e0daf136966d04bc29bb74d",
-      "gate": "tests/qemu_ktramp_gate.sh",
-      "note": "Stage K/L/M MGLRU parity + allow_patch opt-in (default 0) + SMP guard + entry verification",
+      "sha256": "c9ebea2683238227c36db5858531ee5a1908ca3da5c83ccc55988e2effdeae18",
+      "gate": "tests/qemu_ktramp_gate.sh + tests/qemu_ktramp_stageN_gate.sh",
+      "note": "Stage K/L/M/N MGLRU parity (mode 4: 7.4 lru_gen semantic clock) + allow_patch opt-in (default 0) + SMP guard + entry verification",
       "body": "Copied-prologue\ntrampoline + policy\nat get_scan_count",
       "dir": "modules/ktramp"
+    },
+    {
+      "name": "tcp_md5",
+      "version": "1.0.0",
+      "status": "deep entry",
+      "sha256": "bc797175aa49471b2ae270e67fa604f7197b034440b195c114651c9a4e71d1dc",
+      "gate": "tests/qemu_tcp_md5_gate.sh + tests/qemu_smp_stress_gate.sh",
+      "note": "own RFC 2385 TCP MD5SIG backport (7.4 port) independent of CONFIG_TCP_MD5SIG=n: /proc/tcp_md5 key table, 8 stop_machine prologue trampolines (options builders, options_write, send_check, send_synack, send_reset, send_ack), netfilter LOCAL_IN verify",
+      "body": "Own TCP MD5SIG:\n7.4 md5 + option\nbuilders + hashing +\nLOCAL_IN verify",
+      "dir": "modules/tcp_md5"
     }
   ],
   "evidence": {
@@ -234,7 +244,10 @@
         "pre20": 736
       },
       "ref": {
-        "branch2": 125
+        "branch1": 218,
+        "branch2": 0,
+        "tdist": 0,
+        "note": "true 5.10 shadow distance (shift 18); measured 0 is a real refault (has_d)"
       },
       "restore": {
         "patched": "1->0",
@@ -242,8 +255,22 @@
         "proc_gone": true,
         "module_gone": true
       },
-      "gate": "tests/qemu_ktramp_gate.sh",
-      "log": "release-final-ktramp_stageE.log (fresh run on the 2.1.0 artifact)"
+      "gate": "tests/qemu_ktramp_gate.sh + tests/qemu_ktramp_stagek_gate.sh + tests/qemu_ktramp_stageL_gate.sh + tests/qemu_ktramp_stageN_gate.sh",
+      "log": "release-final-ktramp_stageE.log (fresh run on the 2.1.0 artifact)",
+      "stageN": {
+        "gate": "tests/qemu_ktramp_stageN_gate.sh PASS (RC=0, 13/13)",
+        "sem_inits": 1,
+        "aged": 3,
+        "recent": 32,
+        "stale": 0,
+        "seqmax": 6,
+        "seqmin": [
+          3,
+          3
+        ],
+        "ttl_defer_b": 952,
+        "log": "gate2-qemu_ktramp_stageN_gate.log (fresh run on the 2.1.1 artifact)"
+      }
     },
     "mglru": {
       "mode0": {
@@ -258,7 +285,16 @@
         "prio_gt0": 11,
         "prio_zero": 11
       },
-      "log": "$PREFIX/tmp/mglru-gate.*/serial.log"
+      "log": "$PREFIX/tmp/mglru-gate.*/serial.log",
+      "modes_gate": {
+        "mode0": "hooks counted, bef==aft, ch=0 ph=0",
+        "mode1": "bef 61,0,0,0 -> aft 30,0,0,0; ch=6 ph=6",
+        "mode2": "bef 0,0,220,2 -> aft 0,0,110,1; ch=124 ph=148",
+        "mode3": "bef 0,0,69,64 -> aft 0,0,103,96; ch=193 ph=247",
+        "mode4": "trk=422 yng=11 ratio=2 z=2 t0=2 ch=195 ph=249",
+        "mode5": "z=4 ch=197 ph=251",
+        "gate": "tests/qemu_mglru_modes_gate.sh PASS (GATE_RC=0)"
+      }
     },
     "vmscan_hook": {
       "calls": 89,
@@ -300,12 +336,12 @@
       "log": "release-gate2-vmscan_memcg.log (fresh run on the 2.1.0 artifact)"
     },
     "release": {
-      "date": "2026-12-21",
-      "probe_gates": 20,
-      "smp_stress_gates": 19,
+      "date": "2026-12-22",
+      "probe_gates": 21,
+      "smp_stress_gates": 20,
       "device_tests": 18,
       "device_boot": "72a72194-9485-4721-900d-cedbd23f0cd4",
-      "audit_hook_safety": "files=21 violations=0 warnings=0",
+      "audit_hook_safety": "files=22 violations=0 warnings=0",
       "host": "RMX3709 5.10.236-android12-9-o-g74d132f4467a"
     },
     "deep": {
@@ -323,12 +359,82 @@
         "denied": 21
       },
       "damon_ctl": {
-        "writes_ok": 3
+        "writes_ok": 6,
+        "reads_ok": 2,
+        "params": 21
       },
       "cachestat_mod": {
-        "present": 8,
-        "uptodate": 8
+        "nr_cache": 8,
+        "subrange": 3,
+        "pinned": 1,
+        "evicted_q7": 4096
+      },
+      "mglru_probe": {
+        "modes_gate": "PASS",
+        "hooks_registered": 6,
+        "mode1": "61->30 anon",
+        "mode2": "220->110 file",
+        "mode3": "69->103 / 64->96",
+        "mode4": "trk=422 yng=11 ratio=2 z=2",
+        "mode5": "z=4",
+        "device_hooks": 6
+      },
+      "tcp_md5": {
+        "hooks_patched": 8,
+        "qemu": {
+          "tx_signed": 10,
+          "rx_ok": 10,
+          "rx_bad": 1,
+          "rx_missing": 1,
+          "rx_unexpected": 1
+        },
+        "device": {
+          "tx_signed": 19,
+          "rx_ok": 20,
+          "rx_bad": 2
+        }
       }
+    },
+    "cachestat": {
+      "gate": "tests/qemu_cachestat_gate.sh PASS (GATE_RC=0)",
+      "results": {
+        "Q0": 0,
+        "Q1_nr_cache": 4096,
+        "Q2_nr_dirty": 1,
+        "Q3_nr_cache": 5,
+        "Q7_after_pressure": "nr_cache=0 nr_evicted=4096 nr_recently_evicted=0"
+      },
+      "port": "7.4 filemap_cachestat + xas_get_order + workingset_test_recent",
+      "boundary": "shmem swap entries counted evicted only (5.10 has no swap_cache_get_shadow); bucket_order=0 on 64-bit"
+    },
+    "tcp_md5": {
+      "gate": "tests/qemu_tcp_md5_gate.sh PASS (GATE_RC=0)",
+      "hooks": {
+        "tcp_established_options": 5,
+        "tcp_syn_options": 8,
+        "tcp_synack_options": 5,
+        "tcp_options_write": 8,
+        "tcp_v4_send_check": 12,
+        "tcp_v4_send_synack": 8,
+        "tcp_v4_send_reset": 10,
+        "tcp_v4_send_ack": 10
+      },
+      "cases": {
+        "plain_active": "connected=1 data=ok",
+        "ok": "connected=1 data=ok tx_signed=10 rx_ok=10",
+        "badkey": "connected=0 rx_bad=1",
+        "nomd5": "connected=0 rx_missing=1",
+        "unexpected": "connected=0 rx_unexpected=1",
+        "disable": "active=0 hooks_patched=0 plain ok counters frozen"
+      },
+      "device": {
+        "enabled_hooks": 8,
+        "tx_signed": 19,
+        "rx_ok": 20,
+        "rx_bad": 2,
+        "plain_after_disable": "ok"
+      },
+      "boundary": "IPv4 only, MD5 only (no TCP-AO); BPF hdr-opt delegated/counted"
     }
   }
 }

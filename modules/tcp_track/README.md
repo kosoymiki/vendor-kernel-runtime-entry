@@ -7,9 +7,9 @@
 | field | value |
 |---|---|
 | module | `tcp_track` |
-| version | `1.0.0` |
+| version | `1.0.1` |
 | status | observability |
-| artifact sha256 | `b74c24b94e49d17f3a5ecf6d6545c99d7268e4eea180a927b21eb83c691d071f` |
+| artifact sha256 | `5d65e2035983de7e69347d91fa1fe401a80522b0fe57c94c290dd1cb4d8ca639` |
 | gate | `tests/qemu_probe_gate.sh` |
 | track | [`docs/BACKPORT-7.4.md`](../../docs/BACKPORT-7.4.md) |
 

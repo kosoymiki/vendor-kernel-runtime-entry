@@ -6,6 +6,43 @@ recorded here. The current release is always the only one on the GitHub
 release is published (git tags are kept). Detailed per-release notes are
 generated from `versions.json` by `tools/release_notes.py`.
 
+## v2.1.1 — 2026-12-22 — 21-module base, own TCP-MD5SIG backport, M5 semantic clock
+
+**Package:** `module.zip` with **21 modules** in one KernelSU module + manifest +
+library index. All 21 built from source with the vendor CFI/ABI adaptation.
+
+### New module
+
+| F row | module | entry point | what it does |
+|---|---|---|---|
+| F-014 | `tcp_md5` | 8 stop_machine prologue trampolines | own RFC 2385 TCP MD5SIG backport (7.4 port) because the vendor kernel has `CONFIG_TCP_MD5SIG=n`: options builders, `tcp_options_write`, `tcp_v4_send_check`, ported `tcp_v4_send_synack`, reset/ack; `/proc/tcp_md5` (0600) key table; netfilter `NF_INET_LOCAL_IN` verify with the 7.4 drop rules. Boundaries: IPv4 only, MD5 only (no TCP-AO). |
+
+### Deepened modules
+
+- `ktramp` 1.6.0 — Stage N (M5 semantic port, mode 4): the 7.4 `lru_gen` generation
+  clock (`should_run_aging`/`inc_max_seq`/`inc_min_seq` coupling window), eviction-token
+  refault recency (`lru_gen_test_recent`) and `timestamps`-based `min_ttl` under real
+  reclaim. Fixes on the way: 5.10 shadow eviction timestamp shift 19 -> 18, measured
+  distance 0 is a real refault (`has_d`). Gate: `tests/qemu_ktramp_stageN_gate.sh`.
+- `cachestat_mod` 1.1.0 — full 7.4 `filemap_cachestat` port (+ `cs_xas_get_order`,
+  `workingset_test_recent`, pin/unpin, hugetlbfs `-EOPNOTSUPP`); shmem recent boundary
+  explicit on 5.10. Gate: `tests/qemu_cachestat_gate.sh`.
+- `mglru_probe` 1.1.0 — modes 0-5 policy (nr[] scaling, generation-aware, priority)
+  gated by `tests/qemu_mglru_modes_gate.sh`.
+- `damon_ctl` 1.1.0 — all 21 native `damon_reclaim` parameters (15 rw + 6 ro readback).
+- `memcg_track` 1.0.1 — all 4 charge/uncharge hooks resolved (was 2 honest-unresolved).
+- `syscall_track` 1.1.0 — inventory of all 31 new 7.4 wrappers (0/31 present on vendor).
+
+### Evidence (this release)
+
+- QEMU: 21/21 probe gates PASS, 20/20 SMP stress PASS, 0 FAIL on the stock Image.
+- Device: 18 one-module modes PASS (boot `72a72194`), incl. `tcp_md5` (fails=0,
+  tx_signed=19 rx_ok=20), `old_mglru`, `damon_ctl`, `cachestat_mod`.
+- Static: `tools/check_versions.py` PASS, `tests/static_checks.sh` PASS,
+  `tools/audit_hook_safety.mjs` files=22 violations=0 warnings=0.
+- Full per-module verdict and honest tier boundaries:
+  [`docs/COMPLETENESS-AUDIT-20261222.md`](docs/COMPLETENESS-AUDIT-20261222.md).
+
 ## v2.1.0 — 2026-12-21 — unified 20-module base, deep 7.4 entry points, SMP-first gates
 
 **Package:** `module.zip` with **20 modules** in one KernelSU module + manifest +

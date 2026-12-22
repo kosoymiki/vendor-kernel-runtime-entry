@@ -79,6 +79,56 @@ HIGHLIGHTS = {
             "```"
         ),
     },
+    "2.1.1": {
+        "title": "21-module base: own TCP-MD5SIG backport, M5 semantic clock, full cachestat port",
+        "summary": (
+            "One KernelSU package, 21 modules (`module.zip`): the new `tcp_md5` module ports "
+            "the 7.4 RFC 2385 TCP MD5SIG machinery into a runtime module because the vendor "
+            "kernel has `CONFIG_TCP_MD5SIG=n`; `ktramp` gains Stage N, the 7.4 `lru_gen` "
+            "generation-clock/refault/`min_ttl` decision core (mode 4); `cachestat_mod` becomes "
+            "the full 7.4 `filemap_cachestat` port; `mglru_probe` modes 0-5 and the 21-parameter "
+            "`damon_ctl` surface are gated end to end."
+        ),
+        "why_upgrade": [
+            "**New module `tcp_md5` (21st):** own 7.4 TCP MD5SIG backport independent of "
+            "`CONFIG_TCP_MD5SIG=n` — 8 stop_machine prologue trampolines (options builders, "
+            "`tcp_options_write`, `tcp_v4_send_check`, ported `tcp_v4_send_synack`, reset/ack), "
+            "the 7.4 md5 core and hashing, drop rules in netfilter `NF_INET_LOCAL_IN`, and a "
+            "`/proc/tcp_md5` (0600) key table (`add/del/flush/enable/disable`). Boundaries are "
+            "explicit: IPv4 only, MD5 only (no TCP-AO).",
+            "**`ktramp` Stage N (M5 semantic port, mode 4):** the 7.4 generation clock under real "
+            "reclaim — `should_run_aging()` gates `inc_max_seq()`, `inc_min_seq()` advances the "
+            "oldest empty generation inside the anon/file coupling window, eviction tokens drive "
+            "`lru_gen_test_recent`, and `lruvec_is_reclaimable()` enforces `min_ttl` from "
+            "per-generation `timestamps[]`. Two latent bugs fixed on the way: the 5.10 shadow "
+            "eviction timestamp decodes at shift 18 (was an off-by-one 19), and a measured "
+            "refault distance of 0 is now a real refault (`has_d` flag) -> branch 1.",
+            "**`cachestat_mod` 1.1.0:** full 7.4 `filemap_cachestat` + `cs_xas_get_order` + "
+            "`workingset_test_recent` port (all five fields, pin/unpin, hugetlbfs `-EOPNOTSUPP`); "
+            "the shmem `nr_recently_evicted` boundary is explicit on 5.10.",
+            "**`mglru_probe` modes 0-5 gated** (`tests/qemu_mglru_modes_gate.sh`): nr[] scaling, "
+            "generation-aware and priority policies with measured before/after counters; "
+            "**`damon_ctl` 1.1.0** drives all 21 native `damon_reclaim` parameters (15 rw + 6 ro "
+            "readback); **`memcg_track` 1.0.1** resolves all 4 charge/uncharge hooks; "
+            "**`syscall_track` 1.1.0** inventories all 31 new 7.4 wrappers (0/31 present on the "
+            "vendor kernel, honest).",
+        ],
+        "breaking": [
+            "`ktramp` refault handling changes with the corrected shadow decode: a real refault "
+            "now activates the page (branch 1) at the true distance instead of the previously "
+            "inflated branch 2. Modes 2/3 keep their policy trees; mode 4 adds the semantic clock.",
+            "`tcp_md5` is IPv4/MD5 only (no TCP-AO RFC 5925, no IPv6) and inert until `enable` "
+            "is written to `/proc/tcp_md5`; `disable` restores every patched instruction.",
+        ],
+        "enable_hint": (
+            "Enable the TCP MD5SIG backport explicitly after boot, e.g.\n\n"
+            "```sh\n"
+            "echo 'add 9000 127.0.0.1 127.0.0.1 secret' > /proc/tcp_md5\n"
+            "echo enable > /proc/tcp_md5; cat /proc/tcp_md5\n"
+            "echo disable > /proc/tcp_md5   # restores every trampoline\n"
+            "```"
+        ),
+    },
 }
 
 
@@ -121,10 +171,11 @@ def notes(version: str) -> str:
     A("| F row | module | entry point | mechanism | measured |")
     A("|---|---|---|---|---|")
     A(f"| F-002 | `vma_wrap` | kretprobe `do_mmap` | shadow VMA ring (64 slots), per-slot seqlock, atomic slot claim | device `wraps={dp.get('vma_wrap', {}).get('wraps', 1793)}` |")
-    A(f"| F-003 | `damon_ctl` | `/proc/damon_ctl` | drives native `damon_reclaim` sysfs via `filp_open`/`kernel_write` | device `min_age` applied+restored, `writes_ok={dp.get('damon_ctl', {}).get('writes_ok', 3)}` |")
+    A(f"| F-003 | `damon_ctl` | `/proc/damon_ctl` | drives all 21 native `damon_reclaim` sysfs params via `filp_open`/`kernel_write` | device params=21 `writes_ok={dp.get('damon_ctl', {}).get('writes_ok', 6)} reads_ok={dp.get('damon_ctl', {}).get('reads_ok', 2)}` |")
     A(f"| F-006 | `sched_policy` | kprobe `finish_task_switch` (`prev`=x0) | 8-slot task-ref ring + self-polling delayed work (`cfi_jt` stub) → `set_user_nice` | QEMU `applies={dp.get('sched_policy', {}).get('applies', 142)}`; device `applies={dp.get('sched_policy', {}).get('device_applies', 15)}` |")
     A(f"| F-008 | `landlock_mod` | kretprobe `security_file_open` + `selinux_file_open` | comm-scoped boundary-aware allowlist, return override `-EACCES`, control file exempt | device `allowed={dp.get('landlock_mod', {}).get('allowed', 55)} denied={dp.get('landlock_mod', {}).get('denied', 21)}` |")
-    A(f"| F-011 | `cachestat_mod` | `/proc/cachestat_mod` | `pagecache_get_page` + `PageUptodate/PageDirty/PageWriteback` range accounting | device `present={dp.get('cachestat_mod', {}).get('present', 8)} uptodate={dp.get('cachestat_mod', {}).get('uptodate', 8)}` |")
+    A(f"| F-011 | `cachestat_mod` | `/proc/cachestat_mod` | full 7.4 `filemap_cachestat` port + `cs_xas_get_order` + `workingset_test_recent` | QEMU `nr_cache=4096 nr_dirty=1 nr_evicted=4096`; device `present={dp.get('cachestat_mod', {}).get('present', 8)} uptodate={dp.get('cachestat_mod', {}).get('uptodate', 8)}` |")
+    A(f"| F-014 | `tcp_md5` | 8 stop_machine trampolines | own RFC 2385 MD5SIG port at `CONFIG_TCP_MD5SIG=n`, `/proc` key table, LOCAL_IN verify (IPv4/MD5 only) | device `tx_signed={dp.get('tcp_md5', {}).get('device', {}).get('tx_signed', 19)} rx_ok={dp.get('tcp_md5', {}).get('device', {}).get('rx_ok', 20)}` |")
     A("")
     if h.get("enable_hint"):
         A("### Trying a deep entry (inert by default)")
@@ -152,13 +203,13 @@ def notes(version: str) -> str:
     A(f"- **ktramp Stage E gate (fresh on this artifact):** cold policy `calls={kt.get('calls', '?')} seq={kt.get('seq', '?')} min={kt.get('min', '?')} win={kt.get('win', '?')}`; "
       f"`y80` branch 6 `{kt.get('y80', {}).get('delta20', '?')}/{kt.get('y80', {}).get('pre20', '?')}` suppression; "
       f"`t5` branch 1 100%; `a80` branch 8 `{kt.get('a80', {}).get('branch8', '?')}`; `a10` branch 9 `{kt.get('a10', {}).get('delta20', '?')}/{kt.get('a10', {}).get('pre20', '?')}`; "
-      f"`ref` branch 2 `{kt.get('ref', {}).get('branch2', '?')}`; restore + rmmod clean.")
+      f"`ref` branch 1 (true distance) `{kt.get('ref', {}).get('branch1', kt.get('ref', {}).get('branch2', '?'))}`; Stage N mode 4 sem clock in `tests/qemu_ktramp_stageN_gate.sh`; restore + rmmod clean.")
     A(f"- **vmscan_hook gate:** `calls={vh.get('calls', '?')} scans={vh.get('scans', '?')} moved={vh.get('moved', '?')} ttl_ms={vh.get('ttl_ms', '?')} pgscan_file={vh.get('pgscan_file', '?')}`, restore + unload clean.")
     A(f"- **shrink_node_memcgs gate:** `sn_calls={vm.get('sn_calls', '?')} sn_boost={vm.get('sn_boost', '?')} pgscan_file={vm.get('pgscan_file', '?')}`.")
     A(f"- **Stack gate (ktramp + vmscan_hook patched together):** `poll={vs.get('poll', '?')} pgscan={vs.get('pgscan_file', '?')}`, "
       f"`ktramp calls={vs.get('ktramp_calls', '?')} policy_applied={vs.get('policy_applied', '?')}`, "
       f"`vmscan calls={vs.get('vmscan_calls', '?')} scans={vs.get('scans', '?')} moved={vs.get('moved', '?')}`, both restored + unloaded.")
-    A(f"- **Device (2026-12-21, boot `{rl.get('device_boot', '?')[:8]}`):** {rl.get('device_tests', 18)}/{rl.get('device_tests', 18)} one-module tests PASS under the forensic watcher, no hang; the installed 20-module package loads `all healthy`; deep entries verified inert by default.")
+    A(f"- **Device (2026-12-21, boot `{rl.get('device_boot', '?')[:8]}`):** {rl.get('device_tests', 18)}/{rl.get('device_tests', 18)} one-module tests PASS under the forensic watcher, no hang; the installed {len(MODS)}-module package loads `all healthy`; deep entries verified inert by default.")
     A(f"- **Static hook-safety lint:** `tools/audit_hook_safety.mjs` → `{rl.get('audit_hook_safety', 'files=21 violations=0 warnings=0')}`.")
     A("")
 
@@ -191,8 +242,8 @@ def notes(version: str) -> str:
     A("")
     A("| asset | what it is |")
     A("|---|---|")
-    A("| `module.zip` | unified KernelSU module (20 modules + manifest + library index) |")
-    A("| `*.ko` (20 files) | individual built modules with the hashes pinned in `versions.json` |")
+    A(f"| `module.zip` | unified KernelSU module ({len(MODS)} modules + manifest + library index) |")
+    A(f"| `*.ko` ({len(MODS)} files) | individual built modules with the hashes pinned in `versions.json` |")
     A("| `manifest.json` | release + module + evidence block (same data as `versions.json`) |")
     A("| `SHA256SUMS` | checksums for every asset (`sha256sum -c SHA256SUMS`) |")
     A("| `RELEASE_NOTES.md` | this page as a file |")

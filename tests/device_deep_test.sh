@@ -6,7 +6,7 @@
 # the exact last completed step. Run as root, one mode per shell call:
 #   su -c '/data/data/com.termux/files/usr/bin/bash device_deep_test.sh <mode>'
 # Modes: vma_wrap sched_policy landlock_mod damon_ctl cachestat_mod
-#        alloc_tag tcp_track tracker:<name> old_ktramp old_vmscan old_kpatch old_mglru old_kpaniclog
+#        alloc_tag tcp_track tcp_md5 tracker:<name> old_ktramp old_vmscan old_kpatch old_mglru old_kpaniclog
 set -u
 export PATH="/data/data/com.termux/files/usr/bin:/system/bin:/system/xbin:$PATH"
 BIN=${BIN:-/data/local/tmp/h2-deep-verify/bin}
@@ -26,6 +26,7 @@ mkfile() { printf '%s\n' "$2" > "$1"; }
 
 case "$MODE" in
 vma_wrap)
+  rmmod vma_wrap 2>/dev/null
   ins vma_wrap "allow_patch=1" || bad "insmod"
   has "attached=0" /proc/vma_wrap && ok "loaded detached (kretprobe)" || bad "proc state"
   bc "attach"
@@ -47,6 +48,7 @@ PY
   unld vma_wrap
   ;;
 sched_policy)
+  rmmod sched_policy 2>/dev/null
   ins sched_policy "" || bad "insmod"
   has "hook finish=1" /proc/sched_policy && ok "hook registered" || bad "hook missing"
   bc "policy set sh 10"
@@ -65,6 +67,7 @@ landlock_mod)
   mkdir -p /data/local/tmp/h2-ll/allow /data/local/tmp/h2-ll/deny
   mkfile /data/local/tmp/h2-ll/allow/f yes
   mkfile /data/local/tmp/h2-ll/deny/f no
+  rmmod landlock_mod 2>/dev/null
   ins landlock_mod "" || bad "insmod"
   has "entry=kretprobe(ret=x0)" /proc/landlock_mod && ok "kretprobe hooks" || bad "hooks"
   bc "policy target cat enforce 1"
@@ -111,37 +114,67 @@ landlock_mod)
   ;;
 damon_ctl)
   P=/sys/module/damon_reclaim/parameters
+  rmmod damon_ctl 2>/dev/null
   ins damon_ctl "" || bad "insmod"
   has "filp_open=0x" /proc/damon_ctl && ok "symbols resolved" || bad "unresolved symbols"
+  has "kernel_read=0x" /proc/damon_ctl && ok "kernel_read resolved" || bad "kernel_read unresolved"
+  has "params=21 rw=15 ro=6" /proc/damon_ctl && ok "param table 21 (15 rw, 6 ro)" || bad "param table wrong"
   [ -d "$P" ] || { bad "no damon_reclaim params dir"; exit 1; }
-  omin=$(cat $P/min_age 2>/dev/null); oen=$(cat $P/enabled 2>/dev/null)
-  bc "write min_age"
+  omin=$(cat $P/min_age 2>/dev/null); oag=$(cat $P/aggr_interval 2>/dev/null); oen=$(cat $P/enabled 2>/dev/null); oq=$(cat $P/quota_ms 2>/dev/null)
+  bc "legacy + generic min_age"
   echo "min_age 60000000" > /proc/damon_ctl; r=$?
   got=$(cat $P/min_age 2>/dev/null)
-  [ $r = 0 ] && [ "$got" = "60000000" ] && ok "min_age applied ($got)" || bad "min_age rc=$r got=$got"
-  echo "min_age $omin" > /proc/damon_ctl
+  [ $r = 0 ] && [ "$got" = "60000000" ] && ok "legacy min_age applied ($got)" || bad "min_age rc=$r got=$got"
+  echo "set min_age $omin" > /proc/damon_ctl; r=$?
   rest=$(cat $P/min_age 2>/dev/null)
-  [ "$rest" = "$omin" ] && ok "min_age restored ($rest)" || bad "restore min_age got=$rest want=$omin"
-  bc "write enabled same value"
+  [ $r = 0 ] && [ "$rest" = "$omin" ] && ok "generic set min_age restored ($rest)" || bad "restore min_age rc=$r got=$rest want=$omin"
+  bc "generic set/get quota_ms"
+  echo "set quota_ms 123456" > /proc/damon_ctl; r=$?
+  g1=$(cat $P/quota_ms 2>/dev/null)
+  [ $r = 0 ] && [ "$g1" = "123456" ] && ok "set quota_ms applied ($g1)" || bad "set quota_ms rc=$r got=$g1"
+  has "last_param=quota_ms" /proc/damon_ctl && ok "readback last_param recorded" || bad "no readback"
+  echo "get quota_ms" > /proc/damon_ctl; r=$?
+  [ $r = 0 ] && has "last_value=123456" /proc/damon_ctl && ok "get quota_ms value" || bad "get quota_ms rc=$r"
+  echo "set quota_ms $oq" > /proc/damon_ctl
+  [ "$(cat $P/quota_ms 2>/dev/null)" = "$oq" ] && ok "quota_ms restored" || bad "quota_ms restore failed"
+  echo "aggr $oag" > /proc/damon_ctl; r=$?
+  [ $r = 0 ] && [ "$(cat $P/aggr_interval 2>/dev/null)" = "$oag" ] && ok "legacy aggr shortcut ok" || bad "aggr shortcut rc=$r"
+  echo "get kdamond_pid" > /proc/damon_ctl; r=$?
+  [ $r = 0 ] && has "last_param=kdamond_pid" /proc/damon_ctl && ok "get ro param kdamond_pid" || bad "get kdamond_pid rc=$r"
   if [ "$oen" = "Y" ]; then echo "enabled 1" > /proc/damon_ctl; else echo "enabled 0" > /proc/damon_ctl; fi
   e2=$(cat $P/enabled 2>/dev/null)
   [ "$e2" = "$oen" ] && ok "enabled write path ok ($e2)" || bad "enabled changed $oen -> $e2"
   head -2 /proc/damon_ctl
-  grep -q "writes_fail=0" /proc/damon_ctl && ok "all writes ok" || bad "writes_fail>0"
+  grep -q "writes_fail=0" /proc/damon_ctl && ok "all valid writes ok" || bad "writes_fail>0"
+  bc "negative writes"
+  echo "set kdamond_pid 1" > /proc/damon_ctl 2>/dev/null; r=$?
+  [ $r != 0 ] && ok "ro param set rejected rc=$r" || bad "ro param set accepted"
+  echo "set nosuch 1" > /proc/damon_ctl 2>/dev/null; r=$?
+  [ $r != 0 ] && ok "unknown param rejected rc=$r" || bad "unknown param accepted"
   unld damon_ctl
   ;;
 cachestat_mod)
   F=/data/local/tmp/h2-cs-test.bin
   dd if=/dev/zero of="$F" bs=4096 count=8 2>/dev/null; cat "$F" >/dev/null
+  rmmod cachestat_mod 2>/dev/null
   ins cachestat_mod "" || bad "insmod"
-  has "pagecache_get_page=0x" /proc/cachestat_mod && ok "symbols resolved" || bad "unresolved"
+  has "xas_find=0x" /proc/cachestat_mod && ok "xas_find resolved" || bad "xas_find unresolved"
+  has "xas_get_mark=0x" /proc/cachestat_mod && ok "xas_get_mark resolved" || bad "xas_get_mark unresolved"
+  has "mem_cgroup_from_id=0x" /proc/cachestat_mod && ok "memcg symbols resolved" || bad "memcg unresolved"
   bc "query range"
   echo "$F 0 8" > /proc/cachestat_mod; r=$?
   [ $r = 0 ] && ok "query rc=0" || bad "query rc=$r"
-  sed -n '3,5p' /proc/cachestat_mod
+  grep -E "^(last_path|nr_cache)" /proc/cachestat_mod
   has "queries_ok=1" /proc/cachestat_mod && ok "queries_ok=1" || bad "queries_ok"
-  has "present=8" /proc/cachestat_mod && ok "present=8" || bad "present != 8"
-  has "uptodate=8" /proc/cachestat_mod && ok "uptodate=8" || bad "uptodate != 8"
+  has "nr_cache=8 nr_dirty=0 nr_writeback=0 nr_evicted=0 nr_recently_evicted=0" /proc/cachestat_mod && ok "7.4 cachestat fields (nr_cache=8 clean)" || bad "7.4 cachestat fields wrong"
+  echo "$F 2 3" > /proc/cachestat_mod; r=$?
+  [ $r = 0 ] && has "nr_cache=3 " /proc/cachestat_mod && ok "subrange nr_cache=3" || bad "subrange rc=$r"
+  echo "pin $F" > /proc/cachestat_mod; r=$?
+  [ $r = 0 ] && has "pinned=1" /proc/cachestat_mod && ok "pin rc=0 pinned=1" || bad "pin rc=$r"
+  echo unpin > /proc/cachestat_mod; r=$?
+  [ $r = 0 ] && has "pinned=0" /proc/cachestat_mod && ok "unpin ok" || bad "unpin rc=$r"
+  echo "$F 0 0" > /proc/cachestat_mod 2>/dev/null; r=$?
+  [ $r != 0 ] && ok "nr=0 rejected rc=$r" || bad "nr=0 accepted"
   echo 0 > /proc/cachestat_mod
   unld cachestat_mod
   ;;
@@ -233,15 +266,70 @@ old_mglru)
   rmmod mglru_probe 2>/dev/null
   ins mglru_probe "" || bad "insmod"
   head -3 /proc/mglru_probe
-  grep -q "hits=" /proc/mglru_probe && ok "counters readable" || bad "no counters"
+  has "mglru_probe stage B policy" /proc/mglru_probe && ok "proc header" || bad "no proc header"
+  for h in shrink_node shrink_node_memcgs get_scan_count page_referenced shrink_slab do_try_to_free_pages; do
+    grep -q "^$h: reg=1 err=0" /proc/mglru_probe && ok "hook $h registered" || bad "hook $h not registered"
+  done
+  grep -q "^sum mode=" /proc/mglru_probe && ok "sum line present" || bad "no sum line"
+  bc "mode writes"
+  for m in 1 2 3 4 5 0; do
+    echo $m > /proc/mglru_probe; r=$?
+    grep -q "policy_mode=$m " /proc/mglru_probe && ok "mode $m accepted (rc=$r)" || bad "mode $m not applied rc=$r"
+  done
+  echo 6 > /proc/mglru_probe 2>/dev/null; r=$?
+  [ $r != 0 ] && ok "invalid mode 6 rejected rc=$r" || bad "mode 6 accepted"
+  echo x > /proc/mglru_probe 2>/dev/null; r=$?
+  [ $r != 0 ] && ok "garbage rejected rc=$r" || bad "garbage accepted"
+  grep -q "policy_mode=0 " /proc/mglru_probe && ok "policy_mode back to 0" || bad "policy_mode moved"
+  bc "generation clock workload"
+  F=/data/local/tmp/h2-mglru-gen.bin
+  dd if=/dev/zero of="$F" bs=4096 count=1024 2>/dev/null
+  a0=$(grep -o ' acc=[0-9]*' /proc/mglru_probe | head -1 | tr -dc '0-9')
+  cat "$F" > /dev/null; cat "$F" > /dev/null
   sleep 0.2
-  head -6 /proc/mglru_probe | tail -3
+  a1=$(grep -o ' acc=[0-9]*' /proc/mglru_probe | head -1 | tr -dc '0-9')
+  echo "acc $a0 -> $a1"
+  [ "${a1:-0}" -gt "${a0:-0}" ] && ok "mark_page_accessed clock moves" || bad "acc did not move"
+  g1=$(grep -o ' gen=[0-9]*' /proc/mglru_probe | head -1 | tr -dc '0-9')
+  [ "${g1:-0}" -ge 2 ] && ok "cur_gen advanced ($g1)" || bad "cur_gen not advancing ($g1)"
+  unld mglru_probe
   ;;
 old_kpaniclog)
   rmmod kpaniclog 2>/dev/null
   ins kpaniclog "" || bad "insmod"
   head -2 /proc/kpaniclog
   grep -q "configured=" /proc/kpaniclog && ok "kpaniclog ready" || bad "no proc"
+  ;;
+tcp_md5)
+  rmmod tcp_md5 2>/dev/null
+  ins tcp_md5 "allow_patch=1 allow_smp=1" || bad "insmod"
+  has "tcp_md5 active=0" /proc/tcp_md5 && ok "loaded inert" || bad "proc missing"
+  echo 0 > /proc/tcp_md5
+  bc "enable (stop_machine patch on SMP)"
+  echo enable > /proc/tcp_md5; r=$?
+  [ $r = 0 ] && has "hooks_patched=8" /proc/tcp_md5 && ok "enabled rc=0 hooks_patched=8" || bad "enable rc=$r"
+  echo "add 47878 127.0.0.1 devkey1" > /proc/tcp_md5; r=$?
+  echo "add * 127.0.0.1 devkey1" > /proc/tcp_md5; r2=$?
+  [ $r = 0 ] && [ $r2 = 0 ] && ok "keys added" || bad "key add rc=$r/$r2"
+  bc "loopback md5 ok case"
+  if python3 "$(dirname "$0")/tcp_md5_dev.py" ok; then ok "md5 loopback handshake + data"; else bad "md5 loopback failed"; fi
+  sleep 0.2
+  ts=$(grep -o 'tx_signed=[0-9]*' /proc/tcp_md5 | head -1 | cut -d= -f2)
+  ro=$(grep -o 'rx_ok=[0-9]*' /proc/tcp_md5 | head -1 | cut -d= -f2)
+  [ "${ts:-0}" -gt 0 ] && [ "${ro:-0}" -gt 0 ] && ok "signed+verified traffic (tx_signed=$ts rx_ok=$ro)" || bad "counters tx_signed=$ts rx_ok=$ro"
+  bc "badkey case"
+  echo flush > /proc/tcp_md5
+  echo "add 47878 127.0.0.1 devkey1" > /proc/tcp_md5
+  echo "add * 127.0.0.1 devkeyX" > /proc/tcp_md5
+  if python3 "$(dirname "$0")/tcp_md5_dev.py" badkey; then ok "bad-key connection dropped"; else bad "bad-key connection accepted"; fi
+  rb=$(grep -o 'rx_bad=[0-9]*' /proc/tcp_md5 | head -1 | cut -d= -f2)
+  [ "${rb:-0}" -gt 0 ] && ok "rx_bad counted ($rb)" || bad "rx_bad=0"
+  bc "disable"
+  echo disable > /proc/tcp_md5; r=$?
+  [ $r = 0 ] && has "hooks_patched=0" /proc/tcp_md5 && ok "disabled hooks restored" || bad "disable rc=$r"
+  echo flush > /proc/tcp_md5
+  if python3 "$(dirname "$0")/tcp_md5_dev.py" plain; then ok "plain loopback works after disable"; else bad "plain loopback broken after disable"; fi
+  unld tcp_md5
   ;;
 *)
   echo "unknown mode $MODE"; exit 2 ;;

@@ -7,9 +7,9 @@
 | field | value |
 |---|---|
 | module | `cachestat_mod` |
-| version | `1.0.0` |
+| version | `1.1.0` |
 | status | deep entry |
-| artifact sha256 | `594af8fc998d351800be8e97fe686f052bfd81305d2569f443ea5c4afcab31aa` |
+| artifact sha256 | `fe55810494edfec65de54bdb62fdbbda7f4e15947921c4c633e08cbe55cfb1dd` |
 | gate | `tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh` |
 | track | [`docs/BACKPORT-7.4.md`](../../docs/BACKPORT-7.4.md) |
 

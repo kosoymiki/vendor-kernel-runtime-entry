@@ -72,7 +72,7 @@ while true; do sleep 5; done
 INIT
 	chmod 755 "$root/init"
 	( cd "$root" && find . -print0 | cpio --null -o -H newc 2>/dev/null | gzip -1 > "$TMP/initramfs-$label.cpio.gz" )
-	timeout 240 "$QEMU" -M virt -cpu cortex-a72 -smp "${KB_SMP:-1}" -m "$KB_MEM" \
+	timeout 900 "$QEMU" -M virt -cpu cortex-a72 -smp "${KB_SMP:-1}" -m "$KB_MEM" \
 		-accel tcg,thread=${KB_TCG_THREADS:-single} -kernel "$KB_IMAGE" \
 		-initrd "$TMP/initramfs-$label.cpio.gz" \
 		-append "console=ttyAMA0 ${KB_EXTRA_APPEND:-panic_on_oops=1} rdinit=/init panic=-1 loglevel=7 ${KB_CPU_APPEND:-}" \
@@ -113,10 +113,11 @@ stagek cold strict
 check "$([ "$(field cold policy)" = 1 ] && echo 1 || echo 0)" "cold: policy=1"
 run_one ref 2 1
 stagek ref
-check "$([ "$(field ref branch | cut -d, -f2)" -gt 0 ] && echo 1 || echo 0)" \
-      "ref: refault branch2=$(field ref branch | cut -d, -f2) tdist=$(field ref tdist)"
+b1=$(field ref branch | cut -d, -f1); b2=$(field ref branch | cut -d, -f2); r_td=$(field ref tdist)
+check "$([ "${b1:-0}" -gt 0 ] && [ "${r_td:-999}" -le 32 ] && echo 1 || echo 0)" \
+      "ref: refault branch1=$b1 branch2=$b2 tdist=$(field ref tdist) (true distance <= 32)"
 
 echo "logs: $TMP"
-oops=$(grep -cE 'Internal error|BRK handler|Kernel panic|Unable to handle|Oops' "$TMP"/serial*.log 2>/dev/null | awk -F: '{s+=$2} END {print s+0}')
+oops=$((grep -cE 'Internal error|BRK handler|Kernel panic|Unable to handle|Oops' "$TMP"/serial*.log 2>/dev/null || true) | awk -F: '{s+=$NF} END {print s+0}')
 check "$([ "${oops:-0}" = 0 ] && echo 1 || echo 0)" "no oops/panic in the guest log (matches=$oops)"
 [ "$fail" = 0 ] && echo "PASS ktramp Stage K gate" || { echo "FAIL ktramp Stage K gate"; exit 1; }

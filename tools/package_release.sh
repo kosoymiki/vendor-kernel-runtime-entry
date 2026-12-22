@@ -7,7 +7,7 @@
 #      (never copy a stale one);
 #   2. copy every .ko into the release directory;
 #   3. copy the current module/module.prop into every dist/out-*/module/ tree;
-#   4. package the unified growing module (20 modules in one KernelSU module.zip)
+#   4. package the unified growing module (21 modules in one KernelSU module.zip)
 #      with BUILD=0 (no recompile; the per-module build gates already ran);
 #   5. write manifest.json (release + modules + evidence) and SHA256SUMS.
 #

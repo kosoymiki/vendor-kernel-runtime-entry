@@ -74,7 +74,7 @@ Run it top to bottom; nothing here is optional.
     every module's built `.ko` against `versions.json` (a stale artifact is a hard
     fail), copies every `.ko`, refreshes every `dist/out-*/module/module.prop`,
     packages the unified growing module with `BUILD=0 tools/build_unified_module.sh`
-    (all 20 modules + `modules.manifest.tsv` + `library.json` in one KernelSU
+    (all 21 modules + `modules.manifest.tsv` + `library.json` in one KernelSU
     `module.zip`), and writes `module.zip`, `manifest.json` and `SHA256SUMS` into
     `dist/release-v<ver>/`. Run it from a clean `dist/`: an existing release
     directory must be moved to `dist/attic-<date>/` first.
@@ -138,12 +138,12 @@ tables. The runtime loader (`module/runtime-loader.sh`) loads the manifest in or
 arms `kpaniclog` first (`panic_on_oops=0` backup) and polls health up to 2 s per
 module instead of a fixed sleep.
 
-Module tiers in 2.1.0 (20 modules): CFI/payload base (`kbootstrap`), probes
+Module tiers in 2.1.1 (21 modules): CFI/payload base (`kbootstrap`), probes
 (`kpatch`, `scprobe`), experimental policy probes (`ktramp`, `vmscan_hook`,
 `mglru_probe`), 8 observability trackers (`vma_track`, `alloc_tag`, `memcg_track`,
-`sched_track`, `lsm_track`, `tcp_track`, `iouring_track`, `syscall_track`), 5 deep
+`sched_track`, `lsm_track`, `tcp_track`, `iouring_track`, `syscall_track`), 6 deep
 7.4 entry points (`vma_wrap`, `damon_ctl`, `landlock_mod`, `sched_policy`,
-`cachestat_mod`) and `kpaniclog` (panic capture, armed first).
+`cachestat_mod`, `tcp_md5`) and `kpaniclog` (panic capture, armed first).
 
 Gates that guard the package beyond `check_versions.py` + `static_checks.sh`:
 

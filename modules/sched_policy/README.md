@@ -7,9 +7,9 @@
 | field | value |
 |---|---|
 | module | `sched_policy` |
-| version | `1.0.0` |
+| version | `1.0.1` |
 | status | deep entry |
-| artifact sha256 | `e72e934890c8aad1a5b61067e1ed544a017e61b16b926393931c240e45f92e0d` |
+| artifact sha256 | `da563582e01b11cf4978955db80cae2327453e244da129da6e1b2ae0541700b2` |
 | gate | `tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh` |
 | track | [`docs/BACKPORT-7.4.md`](../../docs/BACKPORT-7.4.md) |
 

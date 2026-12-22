@@ -170,31 +170,32 @@ Full detail, including what text patching does *not* prove: [`docs/ENTRYPOINTS.m
 ## Module library
 
 <p align="center">
-  <img src="assets/library.svg" alt="Module library: 20 versioned modules (observability, probes, deep 7.4 entry points)" width="100%">
+  <img src="assets/library.svg" alt="Module library: 21 versioned modules (observability, probes, deep 7.4 entry points)" width="100%">
 </p>
 
 | module | version | status | what it proves | evidence |
 |---|---|---|---|---|
 | [`kpaniclog`](modules/kpaniclog/) | 1.0.0 | experimental | kmsg_dump panic/oops capture to pre-pinned block extents; raw-bio target writetested and unarmed on EIO | `QEMU probe+SMP PASS · device reload PASS` · `f98ddf6b…` |
 | [`kbootstrap`](kernel/) | 1.0.1 | stable probe | CFI bridge, kallsyms resolution, raw payload, /proc surface | ``payload_result=42` · `bti jc` pad (hardware-proven)` · `5ee2d4c7…` |
-| [`kpatch`](modules/kpatch/) | 1.0.3 | probe | save, patch, verify, restore of a syscall body; SMP text-patch refused by default | ``getpid 114 → 0 → 118` · SMP guard EPERM` · `6c866457…` |
-| [`vma_track`](modules/vma_track/) | 1.0.0 | observability | kprobes on do_mmap/do_munmap/__do_munmap/exit_mmap: exact VMA lifecycle counters | `hooks 1/1/1/1 · device `do_mmap=3390`` · `62b0ba26…` |
-| [`alloc_tag`](modules/alloc_tag/) | 1.0.0 | observability | kprobes on __alloc_pages_nodemask/__free_pages: per-caller LR slot side table + order histogram | `hooks 1/1 · device `allocs 18227→97581`` · `e400972b…` |
-| [`memcg_track`](modules/memcg_track/) | 1.0.0 | observability | memcg charge-path counters (__mem_cgroup_charge, try_charge_swap; uncharge unresolved) | `device charge hits 20201 · uncharge unresolved (honest)` · `60cb619a…` |
-| [`sched_track`](modules/sched_track/) | 1.0.0 | observability | finish_task_switch/__schedule counters; prev is x0; sched_ext baseline | `device `finish_switch=10626` · prev=x0` · `e7668fd5…` |
-| [`lsm_track`](modules/lsm_track/) | 1.0.0 | observability | security_* and selinux_* file open / inode permission counters | `device `file_open=486 inode_permission=15399`` · `49951e0a…` |
-| [`tcp_track`](modules/tcp_track/) | 1.0.0 | observability | tcp_v4_connect, inet_csk_accept, tcp_v4_do_rcv counters; tcp_md5_hash absent (honest) | `device `connects=1 accepts=1 rcvs 2→27` · md5 absent` · `b74c24b9…` |
-| [`iouring_track`](modules/iouring_track/) | 1.0.0 | observability | __arm64_sys_io_uring_enter/setup counters; argv args from the user pt_regs | `hooks 1/1 · 0 hits (no users)` · `fb89758e…` |
-| [`syscall_track`](modules/syscall_track/) | 1.0.0 | observability | 7.4 syscall wrapper presence + hit inventory (present/absent honest) | `io_uring_enter present · 7 absent (honest)` · `96c1f83f…` |
-| [`vma_wrap`](modules/vma_wrap/) | 1.0.0 | deep entry | kretprobe do_mmap (entry args + return) into a 64-slot shadow VMA ring, per-slot seqlock, atomic slot claim | `SMP gate PASS · device `wraps=1793`` · `73b14d19…` |
-| [`damon_ctl`](modules/damon_ctl/) | 1.0.0 | deep entry | /proc/damon_ctl drives native damon_reclaim sysfs params via filp_open/kernel_write | `device min_age 60000000 applied+restored · `writes_ok=3`` · `49cf8d8d…` |
-| [`landlock_mod`](modules/landlock_mod/) | 1.0.0 | deep entry | kretprobe LSM file-open override: comm-scoped, boundary-aware prefix allowlist, control file exempt | `device `allowed=55 denied=21` · scoped sh deny + control exempt` · `3ce3c713…` |
-| [`sched_policy`](modules/sched_policy/) | 1.0.0 | deep entry | kprobe finish_task_switch (prev=x0) ring + self-polling delayed work (cfi_jt stub) applying set_user_nice | `SMP `applies=142` · device `applies=15`` · `e72e9348…` |
-| [`cachestat_mod`](modules/cachestat_mod/) | 1.0.0 | deep entry | cachestat range accounting via pagecache_get_page + Page* accessors; slot 451 out of bounds honest | `device `present=8 uptodate=8`` · `594af8fc…` |
+| [`kpatch`](modules/kpatch/) | 1.0.4 | probe | save, patch, verify, restore of a syscall body; SMP text-patch refused by default | ``getpid 114 → 0 → 118` · SMP guard EPERM` · `2e6acd58…` |
+| [`vma_track`](modules/vma_track/) | 1.0.1 | observability | kprobes on do_mmap/do_munmap/__do_munmap/exit_mmap: exact VMA lifecycle counters | `hooks 1/1/1/1 · device `do_mmap=3390`` · `f2f36b5f…` |
+| [`alloc_tag`](modules/alloc_tag/) | 1.0.1 | observability | kprobes on __alloc_pages_nodemask/__free_pages: per-caller LR slot side table + order histogram | `hooks 1/1 · device `allocs 18227→97581`` · `2c55ba75…` |
+| [`memcg_track`](modules/memcg_track/) | 1.0.1 | observability | memcg charge-path counters (4 hooks resolved incl. uncharge) | `device 4 hooks reg=1 · hits 66174→79749` · `01564fb7…` |
+| [`sched_track`](modules/sched_track/) | 1.0.1 | observability | finish_task_switch/__schedule counters; prev is x0; sched_ext baseline | `device `finish_switch=10626` · prev=x0` · `5ef74434…` |
+| [`lsm_track`](modules/lsm_track/) | 1.0.1 | observability | security_* and selinux_* file open / inode permission counters | `device `file_open=486 inode_permission=15399`` · `36d8d890…` |
+| [`tcp_track`](modules/tcp_track/) | 1.0.1 | observability | tcp_v4_connect, inet_csk_accept, tcp_v4_do_rcv counters; tcp_md5_hash absent (honest) | `device `connects=1 accepts=1 rcvs 2→27` · md5 absent` · `5d65e203…` |
+| [`iouring_track`](modules/iouring_track/) | 1.0.1 | observability | __arm64_sys_io_uring_enter/setup counters; argv args from the user pt_regs | `hooks 1/1 · 0 hits (no users)` · `bf72def5…` |
+| [`syscall_track`](modules/syscall_track/) | 1.1.0 | observability | 7.4 syscall wrapper presence + hit inventory (31 wrappers; present/absent honest) | `31 lines · 0/31 present on vendor (honest)` · `b6454151…` |
+| [`vma_wrap`](modules/vma_wrap/) | 1.0.1 | deep entry | kretprobe do_mmap (entry args + return) into a 64-slot shadow VMA ring, per-slot seqlock, atomic slot claim | `SMP gate PASS · device `wraps=1793`` · `2fec9349…` |
+| [`damon_ctl`](modules/damon_ctl/) | 1.1.0 | deep entry | /proc/damon_ctl drives all 21 native damon_reclaim params (15 rw + 6 ro readback) via filp_open/kernel_write | `device params=21 rw=15 ro=6 · writes_ok=6 reads_ok=2` · `397a3373…` |
+| [`landlock_mod`](modules/landlock_mod/) | 1.0.1 | deep entry | kretprobe LSM file-open override: comm-scoped, boundary-aware prefix allowlist, control file exempt | `device `allowed=55 denied=21` · scoped sh deny + control exempt` · `a9a80271…` |
+| [`sched_policy`](modules/sched_policy/) | 1.0.1 | deep entry | kprobe finish_task_switch (prev=x0) ring + self-polling delayed work (cfi_jt stub) applying set_user_nice | `SMP `applies=142` · device `applies=15`` · `da563582…` |
+| [`cachestat_mod`](modules/cachestat_mod/) | 1.1.0 | deep entry | full 7.4 `filemap_cachestat` port + `cs_xas_get_order` + `workingset_test_recent`; hugetlbfs `-EOPNOTSUPP` | `QEMU nr_cache=4096 nr_dirty=1 nr_evicted=4096 · pin/unpin` · `fe558104…` |
 | [`scprobe`](modules/scprobe/) | 1.0.0 | probe | scan_control offset probe: prints sc fields 6 times, then silent; offset evidence | `6-line offset probe · offsets 0x2b/0x2c` · `045b4e59…` |
-| [`mglru_probe`](modules/mglru/) | 1.0.7 | experimental | reclaim-path kprobes + real priority policy (0x2b), atomic counters, clean rmmod | `mode 0/5: `get_scan_count 109→11`, `pgscan 6071→2464`` · `ddfcff85…` |
+| [`mglru_probe`](modules/mglru/) | 1.1.0 | experimental | reclaim-path kprobes + modes 0-5 policy (nr[] scaling, generation-aware, priority 0x2b) | `modes gate PASS: 61→30 · 220→110 · 69→103 · prio mode` · `d42972f8…` |
 | [`vmscan_hook`](modules/vmscan_hook/) | 1.5.1 | experimental | custom shrink_lruvec + four-list sort + shrink_node_memcgs entry hook; SMP-guarded text patch (allow_patch=0) | ``calls=89 scans=18903 moved=9374640` · SMP guard` · `255771ed…` |
-| [`ktramp`](modules/ktramp/) | 1.5.2 | experimental | Stage K/L/M MGLRU parity + allow_patch opt-in (default 0) + SMP guard + entry verification | `Stage E/K/L/M gates PASS · SMP guard` · `84feb25d…` |
+| [`ktramp`](modules/ktramp/) | 1.6.0 | experimental | Stage K/L/M/N MGLRU parity (mode 4: 7.4 lru_gen semantic clock) + allow_patch opt-in (default 0) + SMP guard | `Stage N: sem=1,3,32,0,0 seqmax=6 seqmin=3/3 · gates PASS` · `c9ebea26…` |
+| [`tcp_md5`](modules/tcp_md5/) | 1.0.0 | deep entry | own RFC 2385 TCP MD5SIG backport (7.4 port) independent of `CONFIG_TCP_MD5SIG=n`: 8 stop_machine trampolines, /proc key table, LOCAL_IN verify (IPv4/MD5 only) | `device fails=0 · tx_signed=19 rx_ok=20 · rx_bad=2` · `bc797175…` |
 
 The library is the point of the project: each module is built from this tree by
 one builder, gated in QEMU, and shipped with its evidence. New backports
@@ -244,7 +245,7 @@ Every build runs the ELF/ABI/CRC gates and prints `PASS` per artifact:
 ```
 ktramp.ko   entries=5  imports=4  crc_bad=0  not_exported=0
 OK ktramp: this_module=000400 init=0000000000000190 exit=00000000000003c0
-sha256 84feb25d9e916d5991f5446a48c3bddd930a85298e0daf136966d04bc29bb74d
+sha256 c9ebea2683238227c36db5858531ee5a1908ca3da5c83ccc55988e2effdeae18
 ```
 
 ## Adapt to your device
@@ -274,31 +275,32 @@ modes.
 |---|---|---|
 | `kpaniclog.ko` | `f98ddf6bf12708b109cb25ad30b0e9e1f2b877c810e709f7bbc1ede80b6f2762` | `tests/qemu_probe_gate.sh` |
 | `kbootstrap.ko` | `5ee2d4c7f5f26072fe500706ac32ddee811e5fd5fd06c7edc82d04903bafca02` | `tests/qemu_payload_gate.sh` |
-| `kpatch.ko` | `6c866457d0d5d14472f9410361df94fa0e9d28fed952cc4e08641202ef328e18` | `tests/qemu_probe_gate.sh` |
-| `vma_track.ko` | `62b0ba26f8fa82b95683b9e5abf7614a7b19df9290efa1c308013dbfd228aefa` | `tests/qemu_probe_gate.sh` |
-| `alloc_tag.ko` | `e400972b4c7709f3d2f336ded6c033e0e418fc03802be93cfe35031574aef3cf` | `tests/qemu_probe_gate.sh` |
-| `memcg_track.ko` | `60cb619a6450c0fc8f8c20082a9cdce6901c8f8f6b2183d2285e0efdb2fd21b4` | `tests/qemu_probe_gate.sh` |
-| `sched_track.ko` | `e7668fd56e7b60660adbeeb7bde363a8fcfe43079032037457c5344486ab93e9` | `tests/qemu_probe_gate.sh` |
-| `lsm_track.ko` | `49951e0ad07d6e6be08230f44e93b2ef6aea52e22396e2b4ebc1362bfac498c7` | `tests/qemu_probe_gate.sh` |
-| `tcp_track.ko` | `b74c24b94e49d17f3a5ecf6d6545c99d7268e4eea180a927b21eb83c691d071f` | `tests/qemu_probe_gate.sh` |
-| `iouring_track.ko` | `fb89758e7f938744fe2999002b67e0505c93a6e0da321c3db8949504ed14ea6a` | `tests/qemu_probe_gate.sh` |
-| `syscall_track.ko` | `96c1f83f51352cdae7120d42d340c7037de02f08641b5946142d7dfa8d86cb9e` | `tests/qemu_probe_gate.sh` |
-| `vma_wrap.ko` | `73b14d1925665561c861681e802bba486633ae053a12a48765af9b80fd1ac208` | `tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh` |
-| `damon_ctl.ko` | `49cf8d8dd2330de520964fc09e3b72c623d1404f6bcbd358436408caaa16cb9a` | `tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh` |
-| `landlock_mod.ko` | `3ce3c7135410efcd122dd438fcc37859e708dadeee89f50e13b3d1c2df0b8f74` | `tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh` |
-| `sched_policy.ko` | `e72e934890c8aad1a5b61067e1ed544a017e61b16b926393931c240e45f92e0d` | `tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh` |
-| `cachestat_mod.ko` | `594af8fc998d351800be8e97fe686f052bfd81305d2569f443ea5c4afcab31aa` | `tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh` |
+| `kpatch.ko` | `2e6acd5809e0b8c595389b9132ce5cdfc6b85bb345f64befef1ad527ff8aa723` | `tests/qemu_probe_gate.sh` |
+| `vma_track.ko` | `f2f36b5f16dde381423a5cabc94276339b38973a389d6b5dfbfdf78af53e59d4` | `tests/qemu_probe_gate.sh` |
+| `alloc_tag.ko` | `2c55ba75fcb839d9e7096a47ebb0181cd8cc40d4fd04fe6da22a9f2147563c9e` | `tests/qemu_probe_gate.sh` |
+| `memcg_track.ko` | `01564fb7bdd62a16bcdb75f4a2382322c9f815263d17991d60e33473f05611c1` | `tests/qemu_probe_gate.sh` |
+| `sched_track.ko` | `5ef7443414c4d4f660703dd7f0c463d6fc79cc0bb3c84dae4919a2bc985bb69e` | `tests/qemu_probe_gate.sh` |
+| `lsm_track.ko` | `36d8d89092b0338b7b55eaaa6ffe016ce93adbd558a0e9f1d60f2782187300b5` | `tests/qemu_probe_gate.sh` |
+| `tcp_track.ko` | `5d65e2035983de7e69347d91fa1fe401a80522b0fe57c94c290dd1cb4d8ca639` | `tests/qemu_probe_gate.sh` |
+| `iouring_track.ko` | `bf72def5e34c5f4a451102a357fef6071462a5d6e7471072514f8d8d68d29768` | `tests/qemu_probe_gate.sh` |
+| `syscall_track.ko` | `b64541515e50fc0a2b256ffeb2dee21625b8eafaeb22e42fddf90c9cbac7b002` | `tests/qemu_probe_gate.sh` |
+| `vma_wrap.ko` | `2fec9349b6d2bc1e316cefd8402c2a3d9ac7f918347de15a9f7aeecf31886bf7` | `tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh` |
+| `damon_ctl.ko` | `397a337357b3f90558685c29cc453a764083981a5f22a3a2fab60436e85e3a0d` | `tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh` |
+| `landlock_mod.ko` | `a9a802718580c4bfc4a06d95dba66d18da905cd0d633c7d89eb8029fe790ffa7` | `tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh` |
+| `sched_policy.ko` | `da563582e01b11cf4978955db80cae2327453e244da129da6e1b2ae0541700b2` | `tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh` |
+| `cachestat_mod.ko` | `fe55810494edfec65de54bdb62fdbbda7f4e15947921c4c633e08cbe55cfb1dd` | `tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh` |
 | `scprobe.ko` | `045b4e59c3ece136fcceaf43296c6c8391f2f302a05454378cab6e6011dfd81e` | `tests/qemu_probe_gate.sh` |
-| `mglru_probe.ko` | `ddfcff85f8307be55d2194f81cc1cd5e69e9649da08a502cf4a4fbb7815537eb` | `tests/qemu_mglru_gate.sh` |
+| `mglru_probe.ko` | `d42972f8ce04dddcbbf100c9d6cd7ed7b3fc78cfd50d3907a3030b68c725a312` | `tests/qemu_mglru_gate.sh` |
 | `vmscan_hook.ko` | `255771ed0649e06e67e9921735aa4762815074456ec8e6bc25344235a7063fe3` | `tests/qemu_vmscan_hook_gate.sh` |
-| `ktramp.ko` | `84feb25d9e916d5991f5446a48c3bddd930a85298e0daf136966d04bc29bb74d` | `tests/qemu_ktramp_gate.sh` |
+| `ktramp.ko` | `c9ebea2683238227c36db5858531ee5a1908ca3da5c83ccc55988e2effdeae18` | `tests/qemu_ktramp_gate.sh + tests/qemu_ktramp_stageN_gate.sh` |
+| `tcp_md5.ko` | `bc797175aa49471b2ae270e67fa604f7197b034440b195c114651c9a4e71d1dc` | `tests/qemu_tcp_md5_gate.sh + tests/qemu_smp_stress_gate.sh` |
 
 Measured on QEMU with the exact stock `Image` (`-smp 1`, `maxcpus=1`; the SMP stress gate runs `-smp 4` MTTCG) — refreshed 2026-12-21 against the artifacts pinned above:
 
 - **entry:** `cfi: not using shadow for module kbootstrap`; `/proc/kbootstrap` reports `payload_result=42`. The `__cfi_check` stub starts with `bti jc` — a bare `ret` caused a real `bad mode` BTI panic on device while QEMU TCG passed.
 - **text patch:** `__arm64_sys_getpid` saved, patched to `mov w0,#0; ret`, returned `0`, restored, returned `118`; the SMP guard refuses the patch on multi-CPU (`*_GUARD_OK`, `patched=0`).
-- **MGLRU stack (ktramp + vmscan_hook):** Stage E/K/L/M gates PASS on the pinned artifacts (cold policy applied `calls=91`, `y80`/`t5` suppression, eviction-age branches 8/9, refault branch 2, restore/unload clean); `vmscan_hook` gate `calls=89 scans=18903 moved=9374640 ttl_ms=20000 pgscan_file=8424`; `shrink_node_memcgs` gate `sn_calls=3 sn_boost=1 pgscan_file=2208`; stack gate (both patched) `ktramp calls=88 vmscan scans=20666 moved=9206296`.
-- **SMP stress gate (new):** 4 vCPU MTTCG, forked mmap/munmap/open/sched stressor + busy-sh loops → **19/19** modules PASS, crash-signature scan window READY..DONE. During the 2026-12-21 review it caught five real defects before any device run (`find_get_page` inline, proc-write short return, `schedule_work` under the rq lock, CFI `delayed_work_timer_fn` stub, `enforce` parsing). Static linter `tools/audit_hook_safety.mjs`: `files=21 violations=0 warnings=0`.
+- **MGLRU stack (ktramp + vmscan_hook):** Stage E/K/L/M gates PASS on the pinned artifacts (cold policy applied `calls=91`, `y80`/`t5` suppression, eviction-age branches 8/9, refault branch 1 (true distance <= 32), restore/unload clean); `vmscan_hook` gate `calls=89 scans=18903 moved=9374640 ttl_ms=20000 pgscan_file=8424`; `shrink_node_memcgs` gate `sn_calls=3 sn_boost=1 pgscan_file=2208`; stack gate (both patched) `ktramp calls=88 vmscan scans=20666 moved=9206296`.
+- **SMP stress gate (new):** 4 vCPU MTTCG, forked mmap/munmap/open/sched stressor + busy-sh loops → **20/20** modules PASS, crash-signature scan window READY..DONE. During the 2026-12-21 review it caught five real defects before any device run (`find_get_page` inline, proc-write short return, `schedule_work` under the rq lock, CFI `delayed_work_timer_fn` stub, `enforce` parsing). Static linter `tools/audit_hook_safety.mjs`: `files=21 violations=0 warnings=0`.
 - **deep 7.4 entries:** `sched_policy` SMP `applies=142` (device `15`); `vma_wrap` device `wraps=1793`; `landlock_mod` device `allowed=55 denied=21` (scoped-sh deny, control file exempt); `damon_ctl` `min_age` applied + restored, `writes_ok=3`; `cachestat_mod` `present=8 uptodate=8`.
 - **device (2026-12-21):** boot `72a72194`, **18/18** one-module tests PASS under the forensic watcher, no hang; the installed 20-module unified package loads `all healthy` via `runtime-loader.sh`, deep entries inert by default (`attached=0`, `enforce=0`, `enabled=0`).
 
@@ -328,7 +330,7 @@ the same script that runs in CI. The checklist behind the diagram is
 | M2 trampoline | **done** | whole-function replacement |
 | M3 policy hooks | **done** | Stage E generation-tier policy, shadow refault distance, SMP-safe patching, restore/unload |
 | M4 7.4 backport | **done** | Stage F: per-memcg scan-epoch clock (`seq`/`win`), window-scaled refault threshold, young/cold by epoch |
-| M5 parity | **partial** | Stage L/M runtime parity subset (adaptive ttl, bloom, `min_ttl`, custom `shrink_lruvec`); the semantic source port remains in progress |
+| M5 parity | **semantic core done** | Stage N mode 4: 7.4 generation clock (`should_run_aging`/`inc_max_seq`/`inc_min_seq`), `lru_gen_test_recent` recency, `timestamps`-based `min_ttl` under real reclaim; `lru_gen` lists inside `mm/` remain kernel-build work |
 | M6 resident clock | **done** | Stage K: per-memcg 4-bucket resident generation histogram, aging shift, `min_seq`/`window` clock |
 | M7 deep 7.4 entries | **done** (2026-12-21) | `vma_wrap`, `sched_policy`, `landlock_mod`, `damon_ctl`, `cachestat_mod` — probe + 4 vCPU SMP stress gates + one-module device tests |
 
@@ -345,6 +347,7 @@ explicit gap list; the 5.10 → 7.4 delta is measured in
 
 | tag | what landed |
 |---|---|
+| [v2.1.1](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v2.1.1) | unified 21-module base (`module.zip`): new `tcp_md5` own 7.4 TCP-MD5SIG backport at `CONFIG_TCP_MD5SIG=n`, `ktramp` Stage N M5 semantic clock, full 7.4 `cachestat_mod` port, `mglru_probe` modes 0-5, `damon_ctl` 21-param surface |
 | [v2.1.0](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v2.1.0) | unified 20-module growing base (`module.zip`), 5 deep 7.4 entry points, 8 observability trackers, kpaniclog, code review fixes (kretprobe return override, CFI `cfi_jt` stub, rq-safe workqueue policy, 17 write-return fixes, SMP text-patch guard), SMP stress gate + static hook linter, refreshed EN/RU docs + 11 infographics |
 | `v1.0.0` | vendor-ABI LKM, CFI bridge, payload bus, KernelSU package |
 | `v1.0.1` | bilingual docs, full adaptation and CVE-patching chains |
@@ -378,6 +381,7 @@ explicit gap list; the 5.10 → 7.4 delta is measured in
 | Security | [SECURITY](docs/SECURITY.md) | — | threat model, trust boundary, failure modes |
 | 7.4 backport map | [BACKPORT-7.4](docs/BACKPORT-7.4.md) | [BACKPORT-7.4.ru](docs/BACKPORT-7.4.ru.md) | measured delta, syscalls, feature order, deep entry points |
 | Code review 2026-12-21 | [CODE-REVIEW](docs/CODE-REVIEW-20261221.md) | [CODE-REVIEW.ru](docs/CODE-REVIEW-20261221.ru.md) | full module review, incident localization, hook-safety findings D1–D20 |
+| Completeness audit 2026-12-22 | [COMPLETENESS-AUDIT](docs/COMPLETENESS-AUDIT-20261222.md) | [COMPLETENESS-AUDIT.ru](docs/COMPLETENESS-AUDIT-20261222.ru.md) | per-module 100% design-intent verdict, honest tier boundaries, gate summary |
 | Release procedure | [RELEASE](docs/RELEASE.md) | — | version bump across languages, docs, graphics and the unified module |
 
 ## Security model and limits
@@ -410,7 +414,7 @@ Read [`docs/SECURITY.md`](docs/SECURITY.md) before loading anything on a device.
 ```
 assets/      eleven generated SVGs (banner, advantages, pipeline, package, hook, architecture, matrix, roadmap, evidence, library, deep-modules)
 kernel/      base module source + CFI bridge
-modules/     20 module sources: probes, 8 observability trackers, 5 deep 7.4 entry points
+modules/     21 module sources: probes, 8 observability trackers, 6 deep 7.4 entry points
 module/      KernelSU / ReSukiSU package template + unified runtime loader
 tools/       per-target builder, unified module builder, hook-safety linter, ELF/ABI/CRC gates, delta + asset tooling
 profiles/    target profiles (reference: RMX3709 5.10.236)

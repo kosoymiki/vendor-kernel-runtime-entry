@@ -51,6 +51,7 @@ MODULE_PARM_DESC(allow_patch, "1 = allow /proc/ktramp writes to patch get_scan_c
 static unsigned long cur_gen = 1, gen_tick;
 #define LVN 256
 static unsigned long lvkey[LVN], lvacc[LVN], lvgen[LVN], lvref[LVN], lvdist[LVN];
+static unsigned long lvhas[LVN];	/* 1 once lvdist holds a real refault distance (d==0 is valid) */
 static unsigned long lvyoung[LVN], lvcold[LVN], accesses, y20, c20, y40, c40;
 static int cur_lv = -1;
 #define EVN 8192
@@ -111,8 +112,72 @@ static mpatch_fn mpatch;
 static patch_fn do_patch;
 static pr_fn k_remove; static srb_fn k_srb; static swb_fn k_swb;
 static struct proc_dir_entry *kpde;
-static char kbuf[512]; static char *kp=kbuf,*kend=kbuf+sizeof(kbuf)-1;
+static char kbuf[1536]; static char *kp=kbuf,*kend=kbuf+sizeof(kbuf)-1;
 static struct kprobe rkp = { .symbol_name = "workingset_refault" };
+
+/* Stage N (M5 semantic port): the 7.4 lru_gen decision core per memcg.
+ * One kt_lru_gen row (max_seq/min_seq/timestamps/nr_pages) fed from the
+ * hooks; mode 4 advances the clock with the 7.4 should_run_aging /
+ * inc_max_seq conditions, tags each access with its generation, records the
+ * eviction token (min_seq) and tests recency in generations. */
+static struct kt_lru_gen sem[MGN];
+static unsigned char sem_ok[MGN];
+static unsigned long sem_inits, sem_aged, sem_recent, sem_stale, sem_ttl_defer;
+static unsigned long sem_last_max, sem_last_mina, sem_last_minf;
+static int sem_last_recent;
+static unsigned long eseq[EVN];   /* page -> semantic generation tag */
+/* Eviction token table keyed by the shadow eviction timestamp (7.4 packs
+ * min_seq into the shadow; on 5.10 the shadow carries the eviction timestamp
+ * = lruvec->nonresident_age after workingset_age_nonresident()). */
+#define ETOKN 8192
+static unsigned long etokev[ETOKN];
+static unsigned long etokseq[ETOKN];
+
+static void sem_reset(void)
+{
+	int i;
+
+	for (i = 0; i < MGN; i++) {
+		sem_ok[i] = 0;
+		sem[i].max_seq = 0;
+		sem[i].min_seq[0] = 0;
+		sem[i].min_seq[1] = 0;
+	}
+	sem_inits = sem_aged = sem_recent = sem_stale = sem_ttl_defer = 0;
+	sem_last_max = sem_last_mina = sem_last_minf = 0;
+	sem_last_recent = 0;
+}
+static inline int eseq_idx(unsigned long page)
+{
+	return (int)((page >> 12) & (EVN - 1));
+}
+static inline unsigned long eseq_load(unsigned long page)
+{
+	int i = eseq_idx(page);
+
+	return (epage[i] == page) ? eseq[i] : 0;
+}
+static inline void eseq_store(unsigned long page, unsigned long seq)
+{
+	eseq[eseq_idx(page)] = seq;
+}
+static inline void etokev_store(unsigned long ev, unsigned long seq)
+{
+	unsigned long idx = ev & (ETOKN - 1);
+
+	etokev[idx] = ev;
+	etokseq[idx] = seq;
+}
+static inline int etokev_load(unsigned long ev, unsigned long *seq)
+{
+	unsigned long idx = ev & (ETOKN - 1);
+
+	if (etokev[idx] == ev) {
+		*seq = etokseq[idx];
+		return 1;
+	}
+	return 0;
+}
 
 static void putc(char c){if(kp<kend)*kp++=c;*kp=0;}
 static void put(const char*s){while(*s)putc(*s++);}
@@ -230,6 +295,27 @@ static int a_handler(struct kprobe *p, struct pt_regs *r)
 		if(mi>=0) (*(mgres[mi]+0))++;
 		bloom_add(mi, page);
 		ev_store(page, ns);
+		if (mi >= 0 && policy_mode == 4) {
+			struct kt_lru_gen *g = &sem[mi];
+			unsigned long mp, oldtag;
+			int ty, gg;
+			if (!sem_ok[mi]) {
+				kt_lru_gen_init(g, jiffies_p ? *jiffies_p : 0);
+				sem_ok[mi] = 1;
+				sem_inits++;
+			}
+			mp = *(volatile unsigned long *)(page + offsetof(struct page, mapping));
+			ty = (mp & 1UL) ? KT_ANON : KT_FILE;	/* PAGE_MAPPING_ANON set = anon */
+			oldtag = eseq_load(page);
+			if (oldtag) {
+				int og = kt_gen_from_seq(oldtag);
+				if (g->nr_pages[og][ty])
+					g->nr_pages[og][ty]--;
+			}
+			gg = kt_gen_from_seq(g->max_seq);
+			g->nr_pages[gg][ty]++;
+			eseq_store(page, g->max_seq);
+		}
 	}
 	if(page_to_lruvec_fn && contig_pgdat){
 		struct lruvec *plv=page_to_lruvec_fn((struct page *)page, contig_pgdat);
@@ -259,6 +345,37 @@ static int ev_handler(struct kprobe *p, struct pt_regs *r)
 			if(eg && *(mgres[mgi]+b)) (*(mgres[mgi]+b))--;
 			if (bloom_test(mgi, b, page)) bloom_hit++;
 			else bloom_miss++;
+		}
+		if (mgi >= 0 && policy_mode == 4) {
+			struct kt_lru_gen *g = &sem[mgi];
+			unsigned long mp, tag;
+			int ty;
+
+			if (!sem_ok[mgi]) {
+				kt_lru_gen_init(g, jiffies_p ? *jiffies_p : 0);
+				sem_ok[mgi] = 1;
+				sem_inits++;
+			}
+			mp = *(volatile unsigned long *)(page + offsetof(struct page, mapping));
+			ty = (mp & 1UL) ? KT_ANON : KT_FILE;	/* PAGE_MAPPING_ANON set = anon */
+			tag = eseq_load(page);
+			if (tag) {
+				int gg = kt_gen_from_seq(tag);
+				if (g->nr_pages[gg][ty])
+					g->nr_pages[gg][ty]--;
+			}
+			eseq_store(page, 0);
+			/* The 5.10 shadow holds the eviction timestamp that
+			 * workingset_eviction() is about to read: this probe runs
+			 * before workingset_age_nonresident(), so it is the current
+			 * nonresident_age (lruvec+96) plus one base page. */
+			if (page_to_lruvec_fn && contig_pgdat) {
+				struct lruvec *plv = page_to_lruvec_fn((struct page *)page, contig_pgdat);
+				if (plv) {
+					unsigned long ev = *(volatile unsigned long *)((char *)plv + 96) + 1;
+					etokev_store(ev, g->min_seq[ty]);
+				}
+			}
 		}
 		mi=lv_for_memcg(memcg);
 		if(mi<0) mi=cur_lv;
@@ -293,6 +410,7 @@ static void wrap(void *lv, void *sc, void *nr)
 		unsigned long pre = n[0] + n[1] + n[2] + n[3];
 		unsigned long kref = (cur_lv >= 0) ? *(volatile unsigned long *)((char *)lv + 112) : 0;
 		unsigned long d = force_d ? force_d : ((cur_lv >= 0) ? *(lvdist + cur_lv) : 0);
+		int has_d = force_d ? 1 : ((cur_lv >= 0) ? (int)*(lvhas + cur_lv) : 0);
 		int gen = 0;
 
 		last_kref = kref;
@@ -351,10 +469,64 @@ static void wrap(void *lv, void *sc, void *nr)
 				} else if (oldest && hot_pct < 40) {
 					branch = 11;
 				} else {
-					kt_policy_nr(n, d, 32UL * (last_ttl > last_win ? last_ttl : last_win), gen, can_swap, y, c, ao, aa, &branch);
+					kt_policy_nr(n, d, has_d, 32UL * (last_ttl > last_win ? last_ttl : last_win), gen, can_swap, y, c, ao, aa, &branch);
+				}
+			} else if (policy_mode == 4) {
+				/* Stage N (M5 semantic port): the 7.4 lru_gen generation
+				 * clock and reclaim/refault decisions:
+				 *  - should_run_aging() gates inc_max_seq() (aging only
+				 *    when the window is full or eviction is impossible);
+				 *  - the oldest evictable generation is reclaimable only
+				 *    after timestamps[gen] + min_ttl;
+				 *  - a refault is recent when
+				 *    abs_diff(max_seq, evict min_seq) < MAX_NR_GENS:
+				 *    protect the working set (zero file scan);
+				 *  - otherwise the regular decision tree applies. */
+				int smi = mi;
+
+				if (smi < 0 && cur_memcg) {
+					smi = mg_find((unsigned long)cur_memcg);
+					if (smi >= 0) smi = mg_idx(smi);
+				}
+				if (smi >= 0) {
+					unsigned long now = jiffies_p ? *jiffies_p : 0;
+					struct kt_lru_gen *g = &sem[smi];
+					int sw = can_swap ? 60 : 0;
+					int prio = *(s8 *)((char *)sc + 0x2b);
+					unsigned long ttl_j = (min_ttl_ms * HZ) / 1000;
+
+					if (!sem_ok[smi]) {
+						kt_lru_gen_init(g, now);
+						sem_ok[smi] = 1;
+						sem_inits++;
+					}
+					kt_lru_gen_try_inc_min_seq(g, sw);
+					if (kt_should_run_aging(g->min_seq[0], g->min_seq[1],
+								g->max_seq, sw, prio) &&
+					    kt_lru_gen_inc_max_seq(g, g->max_seq, sw, now))
+						sem_aged++;
+					sem_last_max = g->max_seq;
+					sem_last_mina = g->min_seq[0];
+					sem_last_minf = g->min_seq[1];
+					if (ttl_j && !kt_lruvec_is_reclaimable(g, sw, now, ttl_j)) {
+						n[2] /= 2; n[3] /= 2;
+						branch = 12;
+						sem_ttl_defer++;
+						ttl_floor_hits++;
+					} else if (sem_last_recent) {
+						n[2] = 0; n[3] = 0;
+						branch = 1;
+						sem_last_recent = 0;	/* one decision per refault */
+					} else {
+						kt_policy_nr(n, d, has_d, 32UL * (last_ttl > last_win ? last_ttl : last_win),
+							     (int)(g->max_seq & 1), can_swap, y, c, ao, aa, &branch);
+					}
+					if (!can_swap) { n[0] = 0; n[1] = 0; }
+				} else {
+					kt_policy_nr(n, d, has_d, 32UL * (last_ttl > last_win ? last_ttl : last_win), gen, can_swap, y, c, ao, aa, &branch);
 				}
 			} else {
-				kt_policy_nr(n, d, 32UL * (last_ttl > last_win ? last_ttl : last_win), gen, can_swap, y, c, ao, aa, &branch);
+				kt_policy_nr(n, d, has_d, 32UL * (last_ttl > last_win ? last_ttl : last_win), gen, can_swap, y, c, ao, aa, &branch);
 			}
 			if (branch > 0 && branch < 13)
 				branch_hist[branch]++;
@@ -402,10 +574,25 @@ static int rk_handler(struct kprobe *p, struct pt_regs *r)
 		eg=ev_load(page);
 		if(eg){ ev_hits++; last_reuse_dist=cur_gen-eg; }
 		mg_touch(memcg,1);
+		if (policy_mode == 4) {
+			int smi = mg_find(memcg);
+
+			if (smi >= 0) smi = mg_idx(smi);
+			if (smi >= 0 && sem_ok[smi]) {
+				unsigned long sev = kt_shadow_eviction(shadow), tok;
+
+				if (etokev_load(sev, &tok)) {
+					int rec = kt_gen_recent(sem[smi].max_seq, tok);
+					sem_last_recent = rec;
+					if (rec) sem_recent++;
+					else sem_stale++;
+				}
+			}
+		}
 		/* Kernel shadow timestamp (mm/workingset.c unpack_shadow):
-		 * xa_to_value = shadow >> 2, workingset bit = >> 1,
+		 * xa_to_value = shadow >> 1, workingset = >> 2,
 		 * NODES_SHIFT=0, MEM_CGROUP_ID_SHIFT=16, bucket_order=0
-		 * => eviction = shadow >> 19. */
+		 * => eviction = shadow >> 18 (KT_SHADOW_EVICTION_SHIFT). */
 		ev = kt_shadow_eviction(shadow);
 		mi = -1;
 		if(page_to_lruvec_fn && contig_pgdat){
@@ -423,6 +610,7 @@ static int rk_handler(struct kprobe *p, struct pt_regs *r)
 		if(mi>=0){
 			if(nonres >= ev) d = nonres - ev;
 			*(lvdist+mi) = d;
+			*(lvhas+mi) = 1;
 			last_dist = d;
 			last_ev = ev; last_nonres = nonres; last_true_dist = d;
 			dist_hist[kt_dist_bucket(d)]++;
@@ -564,6 +752,8 @@ static ssize_t k_read(struct file*f,char __user*buf,size_t len,loff_t*off)
 		put(" oldest=");putdec((long)(last_mgi>=0?*(mgres[mg_idx(last_mgi)]+3):0));
 		put(" bloom=");putdec((long)bloom_set);put(",");putdec((long)bloom_hit);put(",");putdec((long)bloom_miss);put(",");putdec((long)bloom_rot);
 		put(" ttlfloor=");putdec((long)ttl_floor_hits);put(" minttl=");putdec((long)min_ttl_ms);put(" oob=");putdec((long)oob_mg);put(",");putdec((long)oob_lv);
+		put(" sem=");putdec((long)sem_inits);put(",");putdec((long)sem_aged);put(",");putdec((long)sem_recent);put(",");putdec((long)sem_stale);put(",");putdec((long)sem_ttl_defer);
+		put(" seqmax=");putdec((long)sem_last_max);put(" seqmin=");putdec((long)sem_last_mina);put("/");putdec((long)sem_last_minf);
 		{int ai;put(" age=");for(ai=0;ai<4;ai++){if(ai)put(",");putdec((long)(last_mgi>=0?*(ev_age[last_mgi]+ai):0));}}
 		put(" folio=");putdec((long)folio_heads);
 		put(" dist_hist=");putdec((long)dist_hist[0]);put(",");putdec((long)dist_hist[1]);put(",");putdec((long)dist_hist[2]);put(",");putdec((long)dist_hist[3]);
@@ -595,6 +785,7 @@ static ssize_t k_write(struct file*f,const char __user*ubuf,size_t len,loff_t*pp
 	else if (tmp[0] == 'y') { char *q=tmp+1; force_young=0; while(*q>='0'&&*q<='9') force_young=force_young*10+(unsigned long)(*q++-'0'); if(force_young>100) force_young=100; force_cold=100-force_young; policy_mode=2; policy_on=1; rc=patch_on(); if(!rc) tp_attach(); }
 	else if (tmp[0] == 't') { char *q=tmp+1; force_d=0; while(*q>='0'&&*q<='9') force_d=force_d*10+(unsigned long)(*q++-'0'); policy_mode=2; policy_on=1; rc=patch_on(); if(!rc) tp_attach(); }
 	else if (tmp[0] == 'm') { char *q=tmp+1; min_ttl_ms=0; while(*q>='0'&&*q<='9') min_ttl_ms=min_ttl_ms*10+(unsigned long)(*q++-'0'); if(min_ttl_ms>60000) min_ttl_ms=60000; policy_mode=3; policy_on=1; rc=patch_on(); if(!rc) tp_attach(); }
+	else if (tmp[0] == '4') { sem_reset(); policy_mode = 4; policy_on = 1; rc = patch_on(); if (!rc) tp_attach(); }
 	else if (tmp[0] == '3') { policy_mode = 3; policy_on = 1; rc = patch_on(); if (!rc) tp_attach(); }
 	else if (tmp[0] == '2') { policy_mode = 2; policy_on = 1; rc = patch_on(); if (!rc) tp_attach(); }
 	else if (tmp[0] == '1') { tp_detach(); policy_on = 0; policy_mode = 0; rc = patch_on(); }

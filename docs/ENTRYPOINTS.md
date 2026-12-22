@@ -15,7 +15,7 @@ the exact stock Image; it is not a claim for every kernel.
 | procfs/sysfs control | `proc_create`/module params | **proven** | status/control surface | `/proc/kbootstrap`, `/proc/kpatch`, `/proc/mglru_probe` |
 | kretprobe return override | `KPROBES=y` | **proven** | entry handler stores args, return handler reads/edits `x0` | `landlock_mod` LSM allowlist (device `allowed=55 denied=21`) |
 | CFI canonical jump-table stub | `CONFIG_CFI_CLANG` | **proven** | kernel callback pointers from a module must use `<fn>.cfi_jt` | `sched_policy` `delayed_work_timer_fn.cfi_jt` (QEMU SMP `applies=142`) |
-| SMP stress gate | QEMU MTTCG | **proven** | 4 vCPU forked mmap/open/sched stressor + crash-signature scan | 19/19 modules PASS; caught 5 defects in the 2026-12-21 review |
+| SMP stress gate | QEMU MTTCG | **proven** | 4 vCPU forked mmap/open/sched stressor + crash-signature scan | 20/20 modules PASS (19/19 at the 2026-12-21 review, where it caught 5 defects) |
 | BPF | `BPF_SYSCALL/EVENTS/JIT` | **observe only** | tracing/observability; verifier limits | config only; no arbitrary-code claim |
 | ftrace function tracer | `FUNCTION_TRACER/DYNAMIC_FTRACE` | **closed** | — | config absent |
 | livepatch | `LIVEPATCH` | **closed** | — | config absent |
@@ -131,10 +131,11 @@ activates only through its `/proc` surface; full review in
 | F row | module | entry point | mechanism | verified |
 |---|---|---|---|---|
 | F-002 | `vma_wrap` | kretprobe `do_mmap` | entry args + return into a 64-slot shadow ring (per-slot seqlock) | QEMU SMP PASS; device `wraps=1793` |
-| F-003 | `damon_ctl` | `/proc/damon_ctl` | native `damon_reclaim` sysfs via `filp_open`/`kernel_write` | device `min_age 60000000` applied+restored, `writes_ok=3` |
+| F-003 | `damon_ctl` | `/proc/damon_ctl` | all 21 native `damon_reclaim` sysfs params via `filp_open`/`kernel_write` | device `params=21 rw=15 ro=6`, `writes_ok=6 reads_ok=2` |
 | F-006 | `sched_policy` | kprobe `finish_task_switch` (`prev`=x0) | 8-slot task-ref ring + self-polling `delayed_work` → `set_user_nice`; timer via `delayed_work_timer_fn.cfi_jt` | QEMU SMP `applies=142`; device `applies=15` |
 | F-008 | `landlock_mod` | kretprobe `security_file_open` + `selinux_file_open` | return override to `-EACCES` for a target comm outside a boundary-aware prefix allowlist; `/proc/landlock_mod` exempt | device `allowed=55 denied=21`, scoped-sh deny |
-| F-011 | `cachestat_mod` | `/proc/cachestat_mod` | `pagecache_get_page` + `PageUptodate/PageDirty/PageWriteback` range accounting (slot 451 out of bounds, honest) | device `present=8 uptodate=8` |
+| F-011 | `cachestat_mod` | `/proc/cachestat_mod` | full 7.4 `filemap_cachestat` port + `cs_xas_get_order` + `workingset_test_recent` (hugetlbfs `-EOPNOTSUPP`) | QEMU `nr_cache=4096 nr_dirty=1 nr_evicted=4096`; device PASS | |
+| F-014 | `tcp_md5` | 8 stop_machine prologue trampolines + netfilter `NF_INET_LOCAL_IN` | own RFC 2385 MD5SIG backport (7.4 port) at `CONFIG_TCP_MD5SIG=n`; `/proc/tcp_md5` key table, inert until `enable` | QEMU gate PASS; device `fails=0 tx_signed=19 rx_ok=20 rx_bad=2` (IPv4/MD5 only) |
 
 Return-value override needs a **kretprobe**: a kprobe `post_handler` at function entry
 runs after the first instruction and still sees the arguments (`x0` = `struct file *`),
@@ -146,4 +147,4 @@ address — the kernel call site range-checks the pointer and panics with
 Gate tooling added with the deep entries: `tests/qemu_smp_stress_gate.sh` (4 vCPU
 MTTCG, `tests/stress_guest.c`), `tests/device_deep_test.sh` (one module per call with
 synced breadcrumbs), `tests/run_qemu_gates.sh`, `tools/audit_hook_safety.mjs` (static
-hook-safety linter; `files=21 violations=0`).
+hook-safety linter; `files=22 violations=0`).
