@@ -129,6 +129,43 @@ HIGHLIGHTS = {
             "```"
         ),
     },
+    "2.1.2": {
+        "title": "Queue-2 backports: VMA lifecycle registry, alloc_tag codetag semantics, sched_ext ops decisions",
+        "summary": (
+            "Same 21-module package, three modules deepened from their 7.4 sources: "
+            "`vma_wrap` 1.1.0 gains the per-mm VMA lifecycle registry (7.4 mm/vma.c "
+            "merge/split/modify decisions), `alloc_tag` 1.1.0 ports the codetag "
+            "accounting semantics (per-callsite per-cpu bytes/calls, add-on-success, "
+            "sub-on-free by stored reference), and `sched_policy` 1.1.0 implements the "
+            "sched_ext ops-decision layer (select_cpu/enqueue/dispatch) over vendor "
+            "entry points."
+        ),
+        "why_upgrade": [
+            "**`vma_wrap` 1.1.0 (VMA lifecycle):** per-mm shadow registry fed by "
+            "`do_mmap`/`__do_munmap`/`do_mprotect_pkey`/`mremap`/`do_brk_flags`/"
+            "`exit_mmap` with 7.4 `can_vma_merge_*`/`is_mergeable_*` decisions; "
+            "mremap arguments read via `syscall_get_arguments` semantics from the "
+            "nested pt_regs, move applied only on success. Gate: "
+            "`tests/qemu_vma_lifecycle_gate.sh` PASS.",
+            "**`alloc_tag` 1.1.0 (codetag semantics):** per-callsite LR tag registry, "
+            "per-cpu {bytes,calls} summed like `alloc_tag_read`, add-on-success via "
+            "`__alloc_pages_nodemask` kretprobe, sub-on-free by stored page->tag "
+            "reference at all four real free entries (`__free_pages`, "
+            "`__free_pages_ok`, `free_unref_page`, `free_unref_page_commit`). "
+            "Gate: `tests/qemu_alloc_tag_gate.sh` PASS.",
+            "**`sched_policy` 1.1.0 (sched_ext ops):** `select_cpu` on "
+            "`select_task_rq`, `enqueue` on `wake_up_new_task`, `dispatch` on "
+            "`finish_task_switch` — comm-prefix rules {nice, cpu_hint}; nice applied "
+            "by delayed work only. Probe + SMP stress gates PASS.",
+        ],
+        "breaking": [],
+        "enable_hint": (
+            "The deepened modules are inert until attached/configured, exactly as in "
+            "2.1.1: `echo 1 > /proc/vma_wrap` (with `allow_patch=1`), "
+            "`echo 'policy sh 10 cpu=2' > /proc/sched_policy`, reads of "
+            "`/proc/alloc_tag` need no enablement."
+        ),
+    },
 }
 
 

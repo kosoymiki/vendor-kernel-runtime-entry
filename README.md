@@ -347,6 +347,7 @@ explicit gap list; the 5.10 → 7.4 delta is measured in
 
 | tag | what landed |
 |---|---|
+| [v2.1.2](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v2.1.2) | queue-2 backports: `vma_wrap` 1.1.0 VMA lifecycle registry (7.4 `mm/vma.c`), `alloc_tag` 1.1.0 codetag semantics, `sched_policy` 1.1.0 sched_ext ops-decision layer |
 | [v2.1.1](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v2.1.1) | unified 21-module base (`module.zip`): new `tcp_md5` own 7.4 TCP-MD5SIG backport at `CONFIG_TCP_MD5SIG=n`, `ktramp` Stage N M5 semantic clock, full 7.4 `cachestat_mod` port, `mglru_probe` modes 0-5, `damon_ctl` 21-param surface |
 | [v2.1.0](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v2.1.0) | unified 20-module growing base (`module.zip`), 5 deep 7.4 entry points, 8 observability trackers, kpaniclog, code review fixes (kretprobe return override, CFI `cfi_jt` stub, rq-safe workqueue policy, 17 write-return fixes, SMP text-patch guard), SMP stress gate + static hook linter, refreshed EN/RU docs + 11 infographics |
 | `v1.0.0` | vendor-ABI LKM, CFI bridge, payload bus, KernelSU package |

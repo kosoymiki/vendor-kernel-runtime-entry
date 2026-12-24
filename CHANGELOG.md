@@ -6,6 +6,37 @@ recorded here. The current release is always the only one on the GitHub
 release is published (git tags are kept). Detailed per-release notes are
 generated from `versions.json` by `tools/release_notes.py`.
 
+## v2.1.2 — 2026-12-24 — queue-2 backports: VMA lifecycle, codetag semantics, sched_ext ops
+
+**Package:** `module.zip` with **21 modules** (unchanged set), three deepened
+from their 7.4 sources. No new modules, no breaking changes.
+
+### Deepened modules
+
+- `vma_wrap` 1.1.0 — per-mm VMA lifecycle registry: merge/split/trim/modify
+  accounting mirroring 7.4 `mm/vma.c` (`can_vma_merge_left/right`,
+  `is_mergeable_vma`) on `do_mmap`/`__do_munmap`/`do_mprotect_pkey`/
+  `mremap`/`do_brk_flags`/`exit_mmap`; mremap arguments via
+  `syscall_get_arguments` semantics, move only on success.
+  Gate: `tests/qemu_vma_lifecycle_gate.sh`.
+- `alloc_tag` 1.1.0 — codetag accounting semantics runtime port: per-callsite
+  LR tags, per-cpu {bytes,calls}, add-on-success via
+  `__alloc_pages_nodemask` kretprobe, sub-on-free by stored page->tag
+  reference at `__free_pages`/`__free_pages_ok`/`free_unref_page`/
+  `free_unref_page_commit`. Gate: `tests/qemu_alloc_tag_gate.sh`.
+- `sched_policy` 1.1.0 — sched_ext ops-decision layer: `select_cpu` on
+  `select_task_rq`, `enqueue` on `wake_up_new_task`, `dispatch` on
+  `finish_task_switch`; comm-prefix rules {nice, cpu_hint}, nice applied
+  by delayed work only. Probe + SMP stress gates PASS.
+
+### Evidence (this release)
+
+- QEMU: `qemu_vma_lifecycle_gate` PASS (mergeL=1, splits=37, mremaps=1);
+  `qemu_alloc_tag_gate` PASS (live_bytes 999424 -> 9392128 -> 1871872);
+  sched_policy probe + SMP stress PASS.
+- Static: `tools/check_versions.py` PASS, `tests/static_checks.sh` PASS,
+  `tools/audit_hook_safety.mjs` files=22 violations=0 warnings=0.
+
 ## v2.1.1 — 2026-12-22 — 21-module base, own TCP-MD5SIG backport, M5 semantic clock
 
 **Package:** `module.zip` with **21 modules** in one KernelSU module + manifest +

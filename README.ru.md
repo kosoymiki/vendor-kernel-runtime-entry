@@ -348,6 +348,7 @@ QEMU и явным списком пробелов; дельта 5.10 → 7.4 и
 
 | тег | что вошло |
 |---|---|
+| [v2.1.2](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v2.1.2) | бэкпорты очереди-2: реестр жизненного цикла VMA `vma_wrap` 1.1.0 (7.4 `mm/vma.c`), семантика codetag в `alloc_tag` 1.1.0, слой ops-решений sched_ext в `sched_policy` 1.1.0 |
 | [v2.1.1](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v2.1.1) | единая база из 21 модуля (`module.zip`): новый собственный бэкпорт `tcp_md5` 7.4 при `CONFIG_TCP_MD5SIG=n`, семантические часы M5 Stage N в `ktramp`, полный порт 7.4 `cachestat_mod`, режимы 0-5 `mglru_probe`, поверхность damon_ctl на 21 параметр |
 | [v2.1.0](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v2.1.0) | единая растущая база из 20 модулей (`module.zip`), 5 глубоких точек входа 7.4, 8 observability-трекеров, kpaniclog, фиксы ревью (kretprobe override возврата, CFI-стаб `cfi_jt`, rq-safe workqueue-политика, 17 фиксов write-return, SMP-guard text-patch), SMP stress-гейт + статический hook-линтер, обновлённые EN/RU доки + 11 инфографик |
 | `v1.0.0` | vendor-ABI LKM, CFI-мост, payload bus, пакет KernelSU |
