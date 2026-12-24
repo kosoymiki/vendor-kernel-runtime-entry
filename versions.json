@@ -47,12 +47,12 @@
     },
     {
       "name": "alloc_tag",
-      "version": "1.0.1",
+      "version": "1.1.0",
       "status": "observability",
-      "sha256": "2c55ba75fcb839d9e7096a47ebb0181cd8cc40d4fd04fe6da22a9f2147563c9e",
-      "gate": "tests/qemu_probe_gate.sh",
-      "note": "kprobes on __alloc_pages_nodemask/__free_pages: per-caller LR slot side table + order histogram; proc write returns errno on error",
-      "body": "Alloc/free caller slots\n+ per-order histogram\n(64-slot side table)",
+      "sha256": "0a8884a32843d5813299127d7e829089df81557bf4aba3338f8d0f653ceabded",
+      "gate": "tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh + tests/qemu_alloc_tag_gate.sh",
+      "note": "7.4 alloc_tag semantics runtime port: per-callsite LR tag registry, per-cpu {bytes,calls} counters, page->tag ref table, add-on-success __alloc_pages_nodemask kretprobe, sub-on-free by stored ref via __free_pages/__free_pages_ok/free_unref_page/free_unref_page_commit",
+      "body": "Codetag semantics:\nper-callsite bytes/calls\nadd-on-success/sub-on-free",
       "dir": "modules/alloc_tag"
     },
     {

@@ -179,7 +179,7 @@ Full detail, including what text patching does *not* prove: [`docs/ENTRYPOINTS.m
 | [`kbootstrap`](kernel/) | 1.0.1 | stable probe | CFI bridge, kallsyms resolution, raw payload, /proc surface | ``payload_result=42` · `bti jc` pad (hardware-proven)` · `5ee2d4c7…` |
 | [`kpatch`](modules/kpatch/) | 1.0.4 | probe | save, patch, verify, restore of a syscall body; SMP text-patch refused by default | ``getpid 114 → 0 → 118` · SMP guard EPERM` · `2e6acd58…` |
 | [`vma_track`](modules/vma_track/) | 1.0.1 | observability | kprobes on do_mmap/do_munmap/__do_munmap/exit_mmap: exact VMA lifecycle counters | `hooks 1/1/1/1 · device `do_mmap=3390`` · `f2f36b5f…` |
-| [`alloc_tag`](modules/alloc_tag/) | 1.0.1 | observability | kprobes on __alloc_pages_nodemask/__free_pages: per-caller LR slot side table + order histogram | `hooks 1/1 · device `allocs 18227→97581`` · `2c55ba75…` |
+| [`alloc_tag`](modules/alloc_tag/) | 1.1.0 | observability | 7.4 alloc_tag semantics runtime port: per-callsite LR tags, per-cpu {bytes,calls}, page->tag refs; add-on-success, sub-on-free by stored ref | `QEMU gate PASS live 999424→9392128→1871872 frees=1900` · `0a8884a3…` |
 | [`memcg_track`](modules/memcg_track/) | 1.0.1 | observability | memcg charge-path counters (4 hooks resolved incl. uncharge) | `device 4 hooks reg=1 · hits 66174→79749` · `01564fb7…` |
 | [`sched_track`](modules/sched_track/) | 1.0.1 | observability | finish_task_switch/__schedule counters; prev is x0; sched_ext baseline | `device `finish_switch=10626` · prev=x0` · `5ef74434…` |
 | [`lsm_track`](modules/lsm_track/) | 1.0.1 | observability | security_* and selinux_* file open / inode permission counters | `device `file_open=486 inode_permission=15399`` · `36d8d890…` |
@@ -277,7 +277,7 @@ modes.
 | `kbootstrap.ko` | `5ee2d4c7f5f26072fe500706ac32ddee811e5fd5fd06c7edc82d04903bafca02` | `tests/qemu_payload_gate.sh` |
 | `kpatch.ko` | `2e6acd5809e0b8c595389b9132ce5cdfc6b85bb345f64befef1ad527ff8aa723` | `tests/qemu_probe_gate.sh` |
 | `vma_track.ko` | `f2f36b5f16dde381423a5cabc94276339b38973a389d6b5dfbfdf78af53e59d4` | `tests/qemu_probe_gate.sh` |
-| `alloc_tag.ko` | `2c55ba75fcb839d9e7096a47ebb0181cd8cc40d4fd04fe6da22a9f2147563c9e` | `tests/qemu_probe_gate.sh` |
+| `alloc_tag.ko` | `0a8884a32843d5813299127d7e829089df81557bf4aba3338f8d0f653ceabded` | `tests/qemu_probe_gate.sh` |
 | `memcg_track.ko` | `01564fb7bdd62a16bcdb75f4a2382322c9f815263d17991d60e33473f05611c1` | `tests/qemu_probe_gate.sh` |
 | `sched_track.ko` | `5ef7443414c4d4f660703dd7f0c463d6fc79cc0bb3c84dae4919a2bc985bb69e` | `tests/qemu_probe_gate.sh` |
 | `lsm_track.ko` | `36d8d89092b0338b7b55eaaa6ffe016ce93adbd558a0e9f1d60f2782187300b5` | `tests/qemu_probe_gate.sh` |

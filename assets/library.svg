@@ -72,12 +72,12 @@
 <rect x="996" y="158" width="219" height="148" rx="14" fill="url(#cardg)" stroke="#22314e" stroke-width="1"/>
 <rect x="996" y="158" width="219" height="4" rx="2" fill="#22d3ee" opacity="0.85"/>
 <text x="1010" y="188" font-family="'JetBrains Mono','SFMono-Regular',ui-monospace,Menlo,Consolas,monospace" font-size="13" fill="#e8eefb" font-weight="700">alloc_tag</text>
-<text x="1010" y="207" font-family="'JetBrains Mono','SFMono-Regular',ui-monospace,Menlo,Consolas,monospace" font-size="10.5" fill="#22d3ee" font-weight="600">v1.0.1</text>
+<text x="1010" y="207" font-family="'JetBrains Mono','SFMono-Regular',ui-monospace,Menlo,Consolas,monospace" font-size="10.5" fill="#22d3ee" font-weight="600">v1.1.0</text>
 <rect x="1010" y="215" width="80" height="17" rx="8.5" fill="#22d3ee" fill-opacity="0.12" stroke="#22d3ee" stroke-opacity="0.45"/>
 <text x="1017" y="226.56" font-family="'JetBrains Mono','SFMono-Regular',ui-monospace,Menlo,Consolas,monospace" font-size="8.5" fill="#22d3ee" font-weight="600">observability</text>
-<text x="1010" y="258" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="9.5" fill="#8fa3bf" font-weight="400">Alloc/free caller slots</text>
-<text x="1010" y="273" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="9.5" fill="#8fa3bf" font-weight="400">+ per-order histogram</text>
-<text x="1010" y="288" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="9.5" fill="#8fa3bf" font-weight="400">(64-slot side table)</text>
+<text x="1010" y="258" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="9.5" fill="#8fa3bf" font-weight="400">Codetag semantics:</text>
+<text x="1010" y="273" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="9.5" fill="#8fa3bf" font-weight="400">per-callsite bytes/calls</text>
+<text x="1010" y="288" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="9.5" fill="#8fa3bf" font-weight="400">add-on-success/sub-on-free</text>
 <rect x="64" y="318" width="219" height="148" rx="14" fill="url(#cardg)" stroke="#22314e" stroke-width="1"/>
 <rect x="64" y="318" width="219" height="4" rx="2" fill="#22d3ee" opacity="0.85"/>
 <text x="78" y="348" font-family="'JetBrains Mono','SFMono-Regular',ui-monospace,Menlo,Consolas,monospace" font-size="13" fill="#e8eefb" font-weight="700">memcg_track</text>
