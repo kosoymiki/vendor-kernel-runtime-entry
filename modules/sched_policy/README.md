@@ -7,31 +7,38 @@
 | field | value |
 |---|---|
 | module | `sched_policy` |
-| version | `1.0.1` |
+| version | `1.1.0` |
 | status | deep entry |
-| artifact sha256 | `da563582e01b11cf4978955db80cae2327453e244da129da6e1b2ae0541700b2` |
+| artifact sha256 | `29938c44f869d2071ed0b4c153bb54f0ffdc22b66bd4cb003fb485cffac85b51` |
 | gate | `tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh` |
 | track | [`docs/BACKPORT-7.4.md`](../../docs/BACKPORT-7.4.md) |
 
 ## What it does
 
-5.10 has no sched_ext. `sched_policy` adds the runtime-entry equivalent: a kprobe on
-`finish_task_switch` whose `prev` argument is `x0` (vendor `kernel/sched/core.c:3840`).
-The handler runs under the rq lock: it only snapshots the policy under a spinlock and
-pushes a `get_task_struct` reference into an 8-slot ring. A self-polling `delayed_work`
-(20 ms, re-armed from process context while enabled) drains the ring and calls
-`set_user_nice()` in sleepable context. The delayed-work timer callback uses the CFI
-canonical jump-table stub `delayed_work_timer_fn.cfi_jt` — the raw function address is
-rejected by the kernel call site with `CFI failure`. Calling `schedule_work()` from the
-handler was tried and deadlocked (wake_up_worker -> try_to_wake_up -> same rq lock).
+sched_ext ops-decision layer (7.4 `struct sched_ext_ops`,
+`kernel/sched/ext/internal.h:392`): the ops are pure decisions, so the
+module ports the decision layer with its own rule table and projects
+each decision onto a reachable vendor entry point:
+- `select_cpu` — kprobe on `select_task_rq(p=x0, ...)` (`core.c:2558`):
+  records the placement decision context; a rule's `cpu_hint` marks the
+  task for the workqueue path. The hint is a recorded decision, never a
+  placement — 5.10 has no DSQs to place into, and the counters say so.
+- `enqueue` — kprobe on `wake_up_new_task(p=x0)` (`core.c:3593`):
+  counts enqueues; matching tasks go to the workqueue.
+- `dispatch` — kprobe on `finish_task_switch(prev=x0)`: counts
+  dispatches and offers the outgoing task to the same workqueue.
+The delayed work (20 ms self-poll, CFI jump-table timer stub
+`delayed_work_timer_fn.cfi_jt`) applies `set_user_nice()` in sleepable
+context only — never under the rq lock (`schedule_work()` there
+deadlocks in `task_rq_lock`). Rules are comm-prefix -> {nice, cpu}.
 
 ## Control surface
 
 ```sh
-echo "policy sh 10" > /proc/sched_policy   # prefix match on prev->comm
+echo "policy sh 10 cpu=2" > /proc/sched_policy   # prefix match + cpu decision hint
 echo off            > /proc/sched_policy
 echo 0              > /proc/sched_policy   # reset counters
-cat /proc/sched_policy  # enabled / comm / nice / seen / applies / dropped / pending / hook
+cat /proc/sched_policy  # enabled / rules / select/enqueue/dispatch/applies counters / hooks
 ```
 
 ## Build and gates

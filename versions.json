@@ -147,12 +147,12 @@
     },
     {
       "name": "sched_policy",
-      "version": "1.0.1",
+      "version": "1.1.0",
       "status": "deep entry",
-      "sha256": "da563582e01b11cf4978955db80cae2327453e244da129da6e1b2ae0541700b2",
+      "sha256": "29938c44f869d2071ed0b4c153bb54f0ffdc22b66bd4cb003fb485cffac85b51",
       "gate": "tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh",
-      "note": "kprobe finish_task_switch (prev=x0) ring + self-polling delayed work (cfi_jt stub) applying set_user_nice; proc write returns errno on error",
-      "body": "finish_task_switch\nring + delayed work;\npolicy disabled default",
+      "note": "sched_ext ops-decision layer: select_cpu(select_task_rq)/enqueue(wake_up_new_task)/dispatch(finish_task_switch) decisions by comm-prefix rules {nice,cpu_hint}; nice applied by workqueue, cpu hint is a recorded decision (no DSQ on 5.10)",
+      "body": "sched_ext ops decisions:\nselect/enqueue/dispatch\nnice via workqueue",
       "dir": "modules/sched_policy"
     },
     {
