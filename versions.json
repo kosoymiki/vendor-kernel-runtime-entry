@@ -117,12 +117,12 @@
     },
     {
       "name": "vma_wrap",
-      "version": "1.0.1",
+      "version": "1.1.0",
       "status": "deep entry",
-      "sha256": "2fec9349b6d2bc1e316cefd8402c2a3d9ac7f918347de15a9f7aeecf31886bf7",
-      "gate": "tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh",
-      "note": "kretprobe do_mmap (entry args + return) into a 64-slot shadow VMA ring, per-slot seqlock, atomic slot claim; proc write returns errno on error",
-      "body": "kretprobe do_mmap\nshadow VMA ring;\ndetached by default",
+      "sha256": "12dcf37c9cc41b0be6188d2b5dc67e6bb9a0d34ea487960561caf9a6e0b538b2",
+      "gate": "tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh + tests/qemu_vma_lifecycle_gate.sh",
+      "note": "7.4 mm/vma.c lifecycle registry: per-mm shadow intervals with merge/split/trim/modify accounting on do_mmap(ret)/__do_munmap/do_mprotect_pkey/mremap/do_brk_flags/exit_mmap; kretprobe do_mmap shadow ring kept",
+      "body": "VMA lifecycle registry:\nmerge/split/trim/modify\n7.4 mm/vma.c semantics",
       "dir": "modules/vma_wrap"
     },
     {

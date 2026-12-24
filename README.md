@@ -186,7 +186,7 @@ Full detail, including what text patching does *not* prove: [`docs/ENTRYPOINTS.m
 | [`tcp_track`](modules/tcp_track/) | 1.0.1 | observability | tcp_v4_connect, inet_csk_accept, tcp_v4_do_rcv counters; tcp_md5_hash absent (honest) | `device `connects=1 accepts=1 rcvs 2→27` · md5 absent` · `5d65e203…` |
 | [`iouring_track`](modules/iouring_track/) | 1.0.1 | observability | __arm64_sys_io_uring_enter/setup counters; argv args from the user pt_regs | `hooks 1/1 · 0 hits (no users)` · `bf72def5…` |
 | [`syscall_track`](modules/syscall_track/) | 1.1.0 | observability | 7.4 syscall wrapper presence + hit inventory (31 wrappers; present/absent honest) | `31 lines · 0/31 present on vendor (honest)` · `b6454151…` |
-| [`vma_wrap`](modules/vma_wrap/) | 1.0.1 | deep entry | kretprobe do_mmap (entry args + return) into a 64-slot shadow VMA ring, per-slot seqlock, atomic slot claim | `SMP gate PASS · device `wraps=1793`` · `2fec9349…` |
+| [`vma_wrap`](modules/vma_wrap/) | 1.1.0 | deep entry | 7.4 `mm/vma.c` lifecycle registry: per-mm shadow intervals with merge/split/trim/modify on mmap/munmap/mprotect/mremap/brk/exit + do_mmap shadow ring | `lifecycle gate PASS (mergeL=1 splits=37 mremaps=1)` · `12dcf37c…` |
 | [`damon_ctl`](modules/damon_ctl/) | 1.1.0 | deep entry | /proc/damon_ctl drives all 21 native damon_reclaim params (15 rw + 6 ro readback) via filp_open/kernel_write | `device params=21 rw=15 ro=6 · writes_ok=6 reads_ok=2` · `397a3373…` |
 | [`landlock_mod`](modules/landlock_mod/) | 1.0.1 | deep entry | kretprobe LSM file-open override: comm-scoped, boundary-aware prefix allowlist, control file exempt | `device `allowed=55 denied=21` · scoped sh deny + control exempt` · `a9a80271…` |
 | [`sched_policy`](modules/sched_policy/) | 1.0.1 | deep entry | kprobe finish_task_switch (prev=x0) ring + self-polling delayed work (cfi_jt stub) applying set_user_nice | `SMP `applies=142` · device `applies=15`` · `da563582…` |
@@ -284,7 +284,7 @@ modes.
 | `tcp_track.ko` | `5d65e2035983de7e69347d91fa1fe401a80522b0fe57c94c290dd1cb4d8ca639` | `tests/qemu_probe_gate.sh` |
 | `iouring_track.ko` | `bf72def5e34c5f4a451102a357fef6071462a5d6e7471072514f8d8d68d29768` | `tests/qemu_probe_gate.sh` |
 | `syscall_track.ko` | `b64541515e50fc0a2b256ffeb2dee21625b8eafaeb22e42fddf90c9cbac7b002` | `tests/qemu_probe_gate.sh` |
-| `vma_wrap.ko` | `2fec9349b6d2bc1e316cefd8402c2a3d9ac7f918347de15a9f7aeecf31886bf7` | `tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh` |
+| `vma_wrap.ko` | `12dcf37c9cc41b0be6188d2b5dc67e6bb9a0d34ea487960561caf9a6e0b538b2` | `tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh` |
 | `damon_ctl.ko` | `397a337357b3f90558685c29cc453a764083981a5f22a3a2fab60436e85e3a0d` | `tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh` |
 | `landlock_mod.ko` | `a9a802718580c4bfc4a06d95dba66d18da905cd0d633c7d89eb8029fe790ffa7` | `tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh` |
 | `sched_policy.ko` | `da563582e01b11cf4978955db80cae2327453e244da129da6e1b2ae0541700b2` | `tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh` |
@@ -330,7 +330,7 @@ the same script that runs in CI. The checklist behind the diagram is
 | M2 trampoline | **done** | whole-function replacement |
 | M3 policy hooks | **done** | Stage E generation-tier policy, shadow refault distance, SMP-safe patching, restore/unload |
 | M4 7.4 backport | **done** | Stage F: per-memcg scan-epoch clock (`seq`/`win`), window-scaled refault threshold, young/cold by epoch |
-| M5 parity | **semantic core done** | Stage N mode 4: 7.4 generation clock (`should_run_aging`/`inc_max_seq`/`inc_min_seq`), `lru_gen_test_recent` recency, `timestamps`-based `min_ttl` under real reclaim; `lru_gen` lists inside `mm/` remain kernel-build work |
+| M5 parity | **semantic core done** | Stage N mode 4: 7.4 generation clock (`should_run_aging`/`inc_max_seq`/`inc_min_seq`), `lru_gen_test_recent` recency, `timestamps`-based `min_ttl` under real reclaim; `lru_gen` list backport is the next wave in `ktramp`/`vmscan_hook` (see audit queue) |
 | M6 resident clock | **done** | Stage K: per-memcg 4-bucket resident generation histogram, aging shift, `min_seq`/`window` clock |
 | M7 deep 7.4 entries | **done** (2026-12-21) | `vma_wrap`, `sched_policy`, `landlock_mod`, `damon_ctl`, `cachestat_mod` — probe + 4 vCPU SMP stress gates + one-module device tests |
 

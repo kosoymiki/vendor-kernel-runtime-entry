@@ -107,7 +107,7 @@ Return-handler не срабатывал (`modified=0`, `nmissed=0`): kprobe н�
 - **M5 (сделан как Stage G + Stage N):** адаптивный ttl, ветки возраста,
   вход кастомного `shrink_lruvec` (`vmscan_hook`); Stage N в режиме 4
   переносит решения часов поколений/refault/`min_ttl` из 7.4 (сами списки
-  `lru_gen` внутри `mm/` остаются задачей сборки ядра), gap-report точности
+  runtime-бэкпорт списков `lru_gen` — следующая волна), gap-report точности
   ([`MGLRU-PARITY.ru.md`](MGLRU-PARITY.ru.md)).
 
 ## Как правильно измерять reclaim

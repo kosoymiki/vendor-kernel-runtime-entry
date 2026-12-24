@@ -81,8 +81,8 @@ as structure** — the data structure is not replaced (side table instead).
    histogram and `min_seq` clock, hot-page bloom filters, tiered generation
    scanning, the `min_ttl` floor and the refault window — by hooking/replacing
    functions (`kpatch`, `ktramp`, kprobes) and never modifying the kernel
-   image. Moving `lru_gen` lists into `mm/` itself remains a kernel-build task
-   because the vendor Image ships no 7.4 sources.
+   image. The runtime `lru_gen` list backport (module-owned generation
+   lists + eviction scanner) is the next wave after Stage N.
 
 ## Evidence map
 

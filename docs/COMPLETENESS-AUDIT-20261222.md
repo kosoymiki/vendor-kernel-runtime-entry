@@ -232,22 +232,26 @@ counted.
 | device `tests/device_deep_test.sh` (18 modes, boot `72a72194`) | **18/18 PASS** (old_mglru, damon_ctl, cachestat_mod, tcp_md5, vma_wrap, sched_policy, landlock_mod, alloc_tag, tcp_track, old_ktramp, old_vmscan, old_kpatch, old_kpaniclog, tracker:memcg_track, tracker:lsm_track, tracker:sched_track, tracker:vma_track, tracker:iouring_track); `syscall_track` checked manually: 31 lines, `unresolved=31` |
 | `tools/audit_hook_safety.mjs` | `files=22 violations=0 warnings=0` |
 
-## Honest boundary list (stated, not hidden)
+## Backport queue (post-2.1.1 work items, owner per item)
 
-| area | status | evidence |
+`CONFIG_*=n` on the vendor kernel is **not** a boundary for this project: the
+CFI runtime entry exists precisely so a missing config does not matter
+(`tcp_md5` ships a full RFC 2385 port at `CONFIG_TCP_MD5SIG=n`). Each item
+below is therefore planned as a module backport from 7.4 sources, gated in
+QEMU like every other module — not as a structural limit.
+
+| area | owner module | mechanism to port from 7.4 |
 |---|---|---|
-| full 7.4 MGLRU `lru_gen` in `mm/vmscan.c` | **not** a full backport — `mglru_probe` (policy probe), `ktramp` (Stage E/F/G/K/L/M parity probe), `vmscan_hook` (list-sort/memcg trampolines) are the declared T2 probe tier (`docs/MGLRU-PARITY.md`) | QEMU gates |
-| 7.4 `mm/vma.c` split/merge lifecycle | entry hooks + counters only (`vma_wrap`, `vma_track`) | QEMU + device |
-| 7.4 `mm/alloc_tag.c` compile-time codetag profiling | needs kernel rebuild; runtime side-table instead (`alloc_tag`) | QEMU + device |
-| 7.4 `sched_ext` | `sched_track` baseline + `sched_policy` nice entry; no BPF scheduler port | QEMU + device |
-| 7.4 Landlock domains/rulesets | LSM return-override entry only (`landlock_mod`) | QEMU + device |
-| 31 new 7.4 syscalls | inventory only (`syscall_track`); none present on the vendor kernel | device `unresolved=31` |
-| `tcp_md5`: IPv6, TCP-AO | out of scope of the IPv4 module | gate + README |
-| `kpaniclog` | pstore dmesg zone absent (`ramoops record_size=0`), raw-bio EIO on UFS → fail-closed | device |
-| `cachestat_mod` shmem `nr_recently_evicted` | not classifiable on 5.10 (no `swap_cache_get_shadow`) | QEMU gate note |
+| `lru_gen` lists in `mm/vmscan.c` | `ktramp`/`vmscan_hook` | runtime generation lists + eviction scanner mirroring `sort_folio`/`lru_gen_shrink_lruvec` decisions (Stage N already ports the decision core) |
+| `mm/vma.c` split/merge lifecycle | `vma_wrap`/`vma_track` | per-mm VMA registry with `can_vma_merge_*`/`is_mergeable_*` decisions, split/trim/modify accounting on mmap/munmap/mprotect/mremap/brk |
+| `mm/alloc_tag.c` codetag | `alloc_tag` | tag-scoped accounting keyed by allocation site (runtime codetag table over the caller-LR slots) |
+| `sched_ext` | `sched_track`/`sched_policy` | BPF-scheduler-shaped policy surface (ops table + dispatch decisions) as a runtime module |
+| Landlock domains/rulesets | `landlock_mod` | own ruleset/domain tables (`restrict_me` semantics) enforced at the same LSM hooks |
+| 31 new 7.4 syscalls | `syscall_track` | own syscall-table registration of the missing wrappers (ports of the 7.4 handlers), inventory first |
+| `tcp_md5`: IPv6, TCP-AO | `tcp_md5` | IPv6 option builders + RFC 5925 TCP-AO alongside MD5 |
+| `kpaniclog` hardware capture | `kpaniclog` | own reserved-memory/block panic capture independent of pstore/ramoops config |
+| `cachestat_mod` shmem `nr_recently_evicted` | `cachestat_mod` | own eviction shadow tracking for shmem pages (5.10 has no `swap_cache_get_shadow`) |
 
-Verdict: **21/21 modules implement 100 % of their documented engineering intent
-and are proven by gates**; 7.4 code is ported wherever the functionality is
-module-reachable (`tcp_md5`, `cachestat_mod`, `mglru_probe` Stage B,
-`damon_ctl` native surface), and the remaining kernel-subsystem-scale items
-above are explicit tier boundaries, not unfinished work.
+Verdict: **21/21 modules implement 100 % of their documented engineering
+intent in v2.1.1 and are proven by gates**; the queue above is the next
+backport wave, each item owned by its module and gated the same way.

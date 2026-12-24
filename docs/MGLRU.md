@@ -110,8 +110,8 @@ not comparable across runs; only a fixed-endpoint measurement can settle it.
   [`MGLRU-STAGE-F.md`](MGLRU-STAGE-F.md).
 - **M5 (landed as Stage G + Stage N):** adaptive ttl, eviction-age branches,
   custom `shrink_lruvec` entry (`vmscan_hook`); Stage N mode 4 ports the 7.4
-  generation-clock/refault/`min_ttl` decisions (the `lru_gen` lists inside
-  `mm/` remain kernel-build work), fidelity gap report
+  generation-clock/refault/`min_ttl` decisions (the runtime `lru_gen` list
+  backport is the next wave), fidelity gap report
   ([`MGLRU-PARITY.md`](MGLRU-PARITY.md)).
 
 ## Measuring reclaim correctly

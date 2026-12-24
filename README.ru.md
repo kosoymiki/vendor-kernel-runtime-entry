@@ -188,7 +188,7 @@ CFI-мост — самая интересная часть. `__cfi_check` не�
 | [`tcp_track`](modules/tcp_track/) | 1.0.1 | observability | счётчики `tcp_v4_connect`, `inet_csk_accept`, `tcp_v4_do_rcv`; `tcp_md5_hash` отсутствует (честно) | `device `connects=1 accepts=1 rcvs 2→27` · md5 absent` · `5d65e203…` |
 | [`iouring_track`](modules/iouring_track/) | 1.0.1 | observability | счётчики `__arm64_sys_io_uring_enter/setup`; аргументы из user pt_regs | `hooks 1/1 · 0 hits (no users)` · `bf72def5…` |
 | [`syscall_track`](modules/syscall_track/) | 1.1.0 | observability | наличие и хиты 7.4-обёрток syscall (31 обёртка; present/absent честно) | `31 lines · 0/31 present on vendor (честно)` · `b6454151…` |
-| [`vma_wrap`](modules/vma_wrap/) | 1.0.1 | deep entry | kretprobe `do_mmap` (аргументы + возврат) в shadow-кольцо VMA (64 слота, seqlock); по умолчанию отсоединён | `SMP gate PASS · device `wraps=1793`` · `2fec9349…` |
+| [`vma_wrap`](modules/vma_wrap/) | 1.1.0 | deep entry | реестр жизненного цикла 7.4 `mm/vma.c`: per-mm shadow-интервалы с merge/split/trim/modify на mmap/munmap/mprotect/mremap/brk/exit + shadow-кольцо do_mmap | `lifecycle gate PASS (mergeL=1 splits=37 mremaps=1)` · `12dcf37c…` |
 | [`damon_ctl`](modules/damon_ctl/) | 1.1.0 | deep entry | `/proc/damon_ctl` управляет всеми 21 sysfs-параметром damon_reclaim (15 rw + 6 ro readback) через `filp_open`/`kernel_write` | `device params=21 rw=15 ro=6 · writes_ok=6 reads_ok=2` · `397a3373…` |
 | [`landlock_mod`](modules/landlock_mod/) | 1.0.1 | deep entry | kretprobe LSM-open: comm-scoped boundary allowlist, control-файл exempt, инертен без цели | `device `allowed=55 denied=21` · scoped sh deny + control exempt` · `a9a80271…` |
 | [`sched_policy`](modules/sched_policy/) | 1.0.1 | deep entry | kprobe `finish_task_switch` (prev=x0) + кольцо + self-polling delayed work (`cfi_jt` стаб), `set_user_nice` | `SMP `applies=142` · device `applies=15`` · `da563582…` |
@@ -286,7 +286,7 @@ tools/adapt_kernel.sh --profile profiles/my-device/profile.env --qemu
 | `tcp_track.ko` | `5d65e2035983de7e69347d91fa1fe401a80522b0fe57c94c290dd1cb4d8ca639` | `tests/qemu_probe_gate.sh` |
 | `iouring_track.ko` | `bf72def5e34c5f4a451102a357fef6071462a5d6e7471072514f8d8d68d29768` | `tests/qemu_probe_gate.sh` |
 | `syscall_track.ko` | `b64541515e50fc0a2b256ffeb2dee21625b8eafaeb22e42fddf90c9cbac7b002` | `tests/qemu_probe_gate.sh` |
-| `vma_wrap.ko` | `2fec9349b6d2bc1e316cefd8402c2a3d9ac7f918347de15a9f7aeecf31886bf7` | `tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh` |
+| `vma_wrap.ko` | `12dcf37c9cc41b0be6188d2b5dc67e6bb9a0d34ea487960561caf9a6e0b538b2` | `tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh` |
 | `damon_ctl.ko` | `397a337357b3f90558685c29cc453a764083981a5f22a3a2fab60436e85e3a0d` | `tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh` |
 | `landlock_mod.ko` | `a9a802718580c4bfc4a06d95dba66d18da905cd0d633c7d89eb8029fe790ffa7` | `tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh` |
 | `sched_policy.ko` | `da563582e01b11cf4978955db80cae2327453e244da129da6e1b2ae0541700b2` | `tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh` |
@@ -331,7 +331,7 @@ tools/adapt_kernel.sh --profile profiles/my-device/profile.env --qemu
 | M2 трамплин | **готово** | замена функции целиком |
 | M3 policy hooks | **готово** | Stage E поколенческая политика, shadow refault distance, SMP-safe патчинг, restore/unload |
 | M4 бэкпорт 7.4 | **готово** | Stage F: per-memcg часы scan-эпох (`seq`/`win`), порог refault по окну, young/cold по эпохе |
-| M5 parity | **семантическое ядро готово** | Stage N режим 4: часы поколений 7.4 (`should_run_aging`/`inc_max_seq`/`inc_min_seq`), recency `lru_gen_test_recent`, `min_ttl` по `timestamps` под реальным reclaim; списки `lru_gen` внутри `mm/` остаются задачей сборки ядра |
+| M5 parity | **семантическое ядро готово** | Stage N режим 4: часы поколений 7.4 (`should_run_aging`/`inc_max_seq`/`inc_min_seq`), recency `lru_gen_test_recent`, `min_ttl` по `timestamps` под реальным reclaim; runtime-бэкпорт списков `lru_gen` — следующая волна в `ktramp`/`vmscan_hook` (см. очередь в аудите) |
 | M6 резидентные часы | **готово** | Stage K: per-memcg 4-bucket резидентная гистограмма поколений, сдвиг старения, часы `min_seq`/`window` |
 | M7 глубокие точки входа 7.4 | **готово** (2026-12-21) | `vma_wrap`, `sched_policy`, `landlock_mod`, `damon_ctl`, `cachestat_mod` — probe + SMP stress 4 vCPU + поштучные device-тесты |
 

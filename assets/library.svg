@@ -135,12 +135,12 @@
 <rect x="297" y="478" width="219" height="148" rx="14" fill="url(#cardg)" stroke="#22314e" stroke-width="1"/>
 <rect x="297" y="478" width="219" height="4" rx="2" fill="#60a5fa" opacity="0.85"/>
 <text x="311" y="508" font-family="'JetBrains Mono','SFMono-Regular',ui-monospace,Menlo,Consolas,monospace" font-size="13" fill="#e8eefb" font-weight="700">vma_wrap</text>
-<text x="311" y="527" font-family="'JetBrains Mono','SFMono-Regular',ui-monospace,Menlo,Consolas,monospace" font-size="10.5" fill="#60a5fa" font-weight="600">v1.0.1</text>
+<text x="311" y="527" font-family="'JetBrains Mono','SFMono-Regular',ui-monospace,Menlo,Consolas,monospace" font-size="10.5" fill="#60a5fa" font-weight="600">v1.1.0</text>
 <rect x="311" y="535" width="65" height="17" rx="8.5" fill="#60a5fa" fill-opacity="0.12" stroke="#60a5fa" stroke-opacity="0.45"/>
 <text x="318" y="546.56" font-family="'JetBrains Mono','SFMono-Regular',ui-monospace,Menlo,Consolas,monospace" font-size="8.5" fill="#60a5fa" font-weight="600">deep entry</text>
-<text x="311" y="578" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="9.5" fill="#8fa3bf" font-weight="400">kretprobe do_mmap</text>
-<text x="311" y="593" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="9.5" fill="#8fa3bf" font-weight="400">shadow VMA ring;</text>
-<text x="311" y="608" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="9.5" fill="#8fa3bf" font-weight="400">detached by default</text>
+<text x="311" y="578" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="9.5" fill="#8fa3bf" font-weight="400">VMA lifecycle registry:</text>
+<text x="311" y="593" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="9.5" fill="#8fa3bf" font-weight="400">merge/split/trim/modify</text>
+<text x="311" y="608" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="9.5" fill="#8fa3bf" font-weight="400">7.4 mm/vma.c semantics</text>
 <rect x="530" y="478" width="219" height="148" rx="14" fill="url(#cardg)" stroke="#22314e" stroke-width="1"/>
 <rect x="530" y="478" width="219" height="4" rx="2" fill="#60a5fa" opacity="0.85"/>
 <text x="544" y="508" font-family="'JetBrains Mono','SFMono-Regular',ui-monospace,Menlo,Consolas,monospace" font-size="13" fill="#e8eefb" font-weight="700">damon_ctl</text>
