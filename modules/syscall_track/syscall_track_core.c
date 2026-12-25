@@ -47,6 +47,9 @@
 #include <linux/err.h>
 #include <linux/string.h>
 #include <linux/time64.h>
+#include <linux/hrtimer.h>
+#include <linux/ktime.h>
+#include <linux/futex.h>
 #include <linux/errno.h>
 #include <linux/xarray.h>
 #include <linux/spinlock.h>
@@ -70,6 +73,10 @@ typedef long (*poll_fn)(int, struct epoll_event *, int, long, const void *, size
 #define NR_CACHSTAT 451
 #define NR_MSEAL 462
 #define NR_EPOLL_PWAIT2 441
+#define NR_FUTEX_WAITV 449
+#define NR_FUTEX_WAKE 454
+#define NR_FUTEX_WAIT 455
+#define NR_FUTEX_REQUEUE 456
 
 static const char * const sys_names[NSW] = {
 	"__arm64_sys_cachestat",
@@ -149,6 +156,9 @@ static flush_icache_fn k_flush_icache;
 static long (*k_epoll_pwait)(int, struct epoll_event *, int, long);
 static void *(*k_xas_find)(struct xa_state *, unsigned long);
 static void *(*k_xas_next)(struct xa_state *);
+static int (*k_futex_wait_fn)(u32 *, unsigned int, u32, ktime_t *, u32);
+static int (*k_futex_wake_fn)(u32 *, unsigned int, int, u32);
+static int (*k_futex_cmp_requeue_fn)(u32 *, unsigned int, u32 *, int, int, u32 *, int);
 
 /* mseal registry */
 #define MSEAL_MAX 64
@@ -454,6 +464,197 @@ static u32 sw_br(u32 insn_addr, unsigned long dest, unsigned long src)
 
 static unsigned long (*k_mpatch_fn)(void **, u32 *, int);
 
+/* --- futex2 family (7.4 kernel/futex/syscalls.c) -----------------------
+ * futex2_to_flags / futex_flags_valid ported in structure; delegation
+ * targets are the vendor 5.10 futex_wait/futex_wake/futex_requeue cores
+ * (scalar ABI, resolved via kallsyms at init). Only FLAGS_SIZE_32 is
+ * implemented upstream, so other sizes are -EINVAL exactly like 7.4. */
+#define FX2_SIZE_MASK 0x03U
+#define FX2_NUMA      0x04U
+#define FX2_MPOL      0x08U
+#define FX2_PRIVATE   0x80U
+#define FX2_VALID_MASK (FX2_SIZE_MASK | FX2_NUMA | FX2_MPOL | FX2_PRIVATE)
+#define FX_SIZE_32  0x02U
+#define FX_FLAGS_SHARED 0x04U
+#define FX_FLAGS_NUMA   0x08U
+#define FX_FLAGS_MPOL   0x10U
+
+struct fx_waitv_u { unsigned long long val, uaddr; unsigned int flags; unsigned int reserved; };
+
+static unsigned int fx2_to_flags(unsigned int f2)
+{
+	unsigned int f = f2 & FX2_SIZE_MASK;
+
+	if (!(f2 & FX2_PRIVATE))
+		f |= FX_FLAGS_SHARED;
+	if (f2 & FX2_NUMA)
+		f |= FX_FLAGS_NUMA;
+	if (f2 & FX2_MPOL)
+		f |= FX_FLAGS_MPOL;
+	return f;
+}
+
+static int fx_flags_valid(unsigned int f)
+{
+	if ((f & FX2_SIZE_MASK) != FX_SIZE_32)
+		return 0;
+	return 1;
+}
+
+static int fx_validate(unsigned int f, unsigned long v)
+{
+	(void)f; (void)v;
+	return 1;
+}
+
+static int fx2_setup_ktime(const struct ts64_u __user *uto, ktime_t *abs_out)
+{
+	struct ts64_u u;
+	struct timespec64 ts;
+
+	if (copy_from_user(&u, uto, sizeof(u)))
+		return -EFAULT;
+	ts.tv_sec = u.sec;
+	ts.tv_nsec = u.nsec;
+	if (!timespec64_valid(&ts))
+		return -EINVAL;
+	*abs_out = timespec64_to_ktime(ts);
+	return 0;
+}
+
+static int sw_futex_wait(struct pt_regs *regs)
+{
+	void __user *uaddr = (void __user *)(unsigned long)regs->regs[0];
+	unsigned long val = (unsigned long)regs->regs[1];
+	unsigned long mask = (unsigned long)regs->regs[2];
+	unsigned int flags2 = (unsigned int)regs->regs[3];
+	const struct ts64_u __user *uto = (const struct ts64_u *)(unsigned long)regs->regs[4];
+	unsigned int flags;
+	ktime_t kt;
+	ktime_t *to = NULL;
+	int ret;
+
+	if (flags2 & ~FX2_VALID_MASK)
+		return -EINVAL;
+	flags = fx2_to_flags(flags2);
+	if (!fx_flags_valid(flags))
+		return -EINVAL;
+	if (!fx_validate(flags, val) || !fx_validate(flags, mask))
+		return -EINVAL;
+	if (!k_futex_wait_fn)
+		return -ENOSYS;
+	if (uto) {
+		ret = fx2_setup_ktime(uto, &kt);
+		if (ret)
+			return ret;
+		to = &kt;
+	}
+	return k_futex_wait_fn((u32 *)uaddr, flags, (u32)val, to, (u32)mask);
+}
+
+static int sw_futex_wake(struct pt_regs *regs)
+{
+	void __user *uaddr = (void __user *)(unsigned long)regs->regs[0];
+	unsigned long mask = (unsigned long)regs->regs[1];
+	int nr = (int)regs->regs[2];
+	unsigned int flags2 = (unsigned int)regs->regs[3];
+	unsigned int flags;
+
+	if (flags2 & ~FX2_VALID_MASK)
+		return -EINVAL;
+	flags = fx2_to_flags(flags2);
+	if (!fx_flags_valid(flags))
+		return -EINVAL;
+	if (!fx_validate(flags, mask))
+		return -EINVAL;
+	if (!k_futex_wake_fn)
+		return -ENOSYS;
+	return k_futex_wake_fn((u32 *)uaddr, flags, nr, (u32)mask);
+}
+
+static int sw_futex_waitv(struct pt_regs *regs)
+{
+	const struct fx_waitv_u __user *uw = (const struct fx_waitv_u *)(unsigned long)regs->regs[0];
+	unsigned int nr_futexes = (unsigned int)regs->regs[1];
+	unsigned int flags = (unsigned int)regs->regs[2];
+	const struct ts64_u __user *uto = (const struct ts64_u *)(unsigned long)regs->regs[3];
+	struct fx_waitv_u w;
+	unsigned int i;
+	ktime_t deadline;
+	ktime_t *to = NULL;
+	int ret;
+
+	if (flags)
+		return -EINVAL;
+	if (!nr_futexes || nr_futexes > 128 || !uw)
+		return -EINVAL;
+	if (!k_futex_wait_fn)
+		return -ENOSYS;
+	if (uto) {
+		ret = fx2_setup_ktime(uto, &deadline);
+		if (ret)
+			return ret;
+		to = &deadline;
+	}
+	/* 5.10 has no futex_wait_multiple: wait each entry in turn under
+	 * the shared absolute deadline. -EAGAIN advances to the next
+	 * entry (vector scan), -ETIMEDOUT is exact at the deadline. */
+	for (i = 0; i < nr_futexes; i++) {
+		unsigned int f;
+
+		if (copy_from_user(&w, &uw[i], sizeof(w)))
+			return -EFAULT;
+		if ((w.flags & ~FX2_VALID_MASK) || w.reserved)
+			return -EINVAL;
+		f = fx2_to_flags(w.flags);
+		if (!fx_flags_valid(f))
+			return -EINVAL;
+		if (!fx_validate(f, (unsigned long)w.val))
+			return -EINVAL;
+		if (to && ktime_to_ns(deadline) - ktime_to_ns(ktime_get()) <= 0)
+			return -ETIMEDOUT;
+		ret = k_futex_wait_fn((u32 *)(unsigned long)w.uaddr, f,
+				      (u32)w.val, to, ~0U);
+		if (ret != -EAGAIN)
+			return ret;
+	}
+	return -EAGAIN;
+}
+
+static int sw_futex_requeue(struct pt_regs *regs)
+{
+	const struct fx_waitv_u __user *uw = (const struct fx_waitv_u *)(unsigned long)regs->regs[0];
+	unsigned int flags = (unsigned int)regs->regs[1];
+	int nr_wake = (int)regs->regs[2];
+	int nr_requeue = (int)regs->regs[3];
+	struct fx_waitv_u w[2];
+	unsigned int f1, f2;
+	u32 cmpval;
+
+	if (flags)
+		return -EINVAL;
+	if (!uw)
+		return -EINVAL;
+	if (!k_futex_cmp_requeue_fn)
+		return -ENOSYS;
+	if (copy_from_user(&w[0], &uw[0], sizeof(w[0])) ||
+	    copy_from_user(&w[1], &uw[1], sizeof(w[1])))
+		return -EFAULT;
+	if ((w[0].flags & ~FX2_VALID_MASK) || w[0].reserved ||
+	    (w[1].flags & ~FX2_VALID_MASK) || w[1].reserved)
+		return -EINVAL;
+	f1 = fx2_to_flags(w[0].flags);
+	f2 = fx2_to_flags(w[1].flags);
+	if (!fx_flags_valid(f1) || !fx_flags_valid(f2))
+		return -EINVAL;
+	if (f1 != f2)
+		return -EINVAL;
+	cmpval = (u32)w[0].val;
+	return k_futex_cmp_requeue_fn((u32 *)(unsigned long)w[0].uaddr, f1,
+				      (u32 *)(unsigned long)w[1].uaddr,
+				      nr_wake, nr_requeue, &cmpval, 0);
+}
+
 /* Wrapper over el0_svc_common(regs, scno, sc_nr, table). At this
  * point regs still hold the user frame (el0_svc_common sets orig_x0
  * and syscallno in its own body, which we replace): the syscall
@@ -479,6 +680,18 @@ static void sw_svc_wrap(void *regs_, int scno, int sc_nr, const void *table)
 		break;
 	case NR_EPOLL_PWAIT2:
 		ret = sw_epoll_pwait2(regs);
+		break;
+	case NR_FUTEX_WAITV:
+		ret = sw_futex_waitv(regs);
+		break;
+	case NR_FUTEX_WAKE:
+		ret = sw_futex_wake(regs);
+		break;
+	case NR_FUTEX_WAIT:
+		ret = sw_futex_wait(regs);
+		break;
+	case NR_FUTEX_REQUEUE:
+		ret = sw_futex_requeue(regs);
 		break;
 	default:
 		handled = 0;
@@ -664,6 +877,9 @@ static int __init sct_init(void)
 	k_epoll_pwait = (long (*)(int, struct epoll_event *, int, long))kln("do_epoll_wait");
 	k_xas_find = (void *(*)(struct xa_state *, unsigned long))kln("xas_find");
 	k_xas_next = (void *(*)(struct xa_state *))kln("xas_next");
+	k_futex_wait_fn = (int (*)(u32 *, unsigned int, u32, ktime_t *, u32))kln("futex_wait");
+	k_futex_wake_fn = (int (*)(u32 *, unsigned int, int, u32))kln("futex_wake");
+	k_futex_cmp_requeue_fn = (int (*)(u32 *, unsigned int, u32 *, int, int, u32 *, int))kln("futex_requeue");
 	ni_target = kln("el0_svc_common");
 	if (!ni_target)
 		atomic_long_inc(&c_unresolved);
