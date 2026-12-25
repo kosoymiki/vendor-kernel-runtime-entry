@@ -347,6 +347,7 @@ explicit gap list; the 5.10 → 7.4 delta is measured in
 
 | tag | what landed |
 |---|---|
+| [v2.1.4](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v2.1.4) | `syscall_track` 1.1.0: el0_svc trampoline dispatch, own cachestat(451)/mseal(462)/epoll_pwait2(441) handlers from 7.4 |
 | [v2.1.3](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v2.1.3) | `landlock_mod` 1.1.0: Landlock domains/rulesets runtime port (own rulesets, restrict layers, LSM file-open enforcement) |
 | [v2.1.2](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v2.1.2) | queue-2 backports: `vma_wrap` 1.1.0 VMA lifecycle registry (7.4 `mm/vma.c`), `alloc_tag` 1.1.0 codetag semantics, `sched_policy` 1.1.0 sched_ext ops-decision layer |
 | [v2.1.1](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v2.1.1) | unified 21-module base (`module.zip`): new `tcp_md5` own 7.4 TCP-MD5SIG backport at `CONFIG_TCP_MD5SIG=n`, `ktramp` Stage N M5 semantic clock, full 7.4 `cachestat_mod` port, `mglru_probe` modes 0-5, `damon_ctl` 21-param surface |

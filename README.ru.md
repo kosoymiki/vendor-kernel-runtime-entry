@@ -348,6 +348,7 @@ QEMU и явным списком пробелов; дельта 5.10 → 7.4 и
 
 | тег | что вошло |
 |---|---|
+| [v2.1.4](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v2.1.4) | `syscall_track` 1.1.0: trampoline-диспетчер el0_svc, собственные обработчики cachestat(451)/mseal(462)/epoll_pwait2(441) из 7.4 |
 | [v2.1.3](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v2.1.3) | `landlock_mod` 1.1.0: runtime-порт доменов/правил Landlock (собственные rulesets, restrict-слои, enforcement на file-open) |
 | [v2.1.2](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v2.1.2) | бэкпорты очереди-2: реестр жизненного цикла VMA `vma_wrap` 1.1.0 (7.4 `mm/vma.c`), семантика codetag в `alloc_tag` 1.1.0, слой ops-решений sched_ext в `sched_policy` 1.1.0 |
 | [v2.1.1](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v2.1.1) | единая база из 21 модуля (`module.zip`): новый собственный бэкпорт `tcp_md5` 7.4 при `CONFIG_TCP_MD5SIG=n`, семантические часы M5 Stage N в `ktramp`, полный порт 7.4 `cachestat_mod`, режимы 0-5 `mglru_probe`, поверхность damon_ctl на 21 параметр |

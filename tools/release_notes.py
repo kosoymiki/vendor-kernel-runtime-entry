@@ -188,6 +188,29 @@ HIGHLIGHTS = {
             "the legacy `target`/`enforce` form is unchanged and inert without a target."
         ),
     },
+    "2.1.4": {
+        "title": "Syscall dispatch wave-1: cachestat/mseal/epoll_pwait2 as module handlers",
+        "summary": (
+            "`syscall_track` 1.1.0 owns the 7.4 syscall dispatch path for numbers the "
+            "vendor table cannot reach: a copied-prologue trampoline on "
+            "`el0_svc_common` serves `cachestat` (451), `mseal` (462) and "
+            "`epoll_pwait2` (441) with module-owned handlers ported from 7.4, and "
+            "falls through to the vendor dispatch for everything else."
+        ),
+        "why_upgrade": [
+            "**`syscall_track` 1.1.0:** trampoline dispatch (allow_patch opt-in, SMP "
+            "guard) + own handlers: cachestat filemap accounting, mseal validation "
+            "and seal registry, epoll_pwait2 timespec64 conversion with sigmask "
+            "handling. Gate: `tests/qemu_syscall_wave_gate.sh` PASS "
+            "(dispatch=3, fallback -ENOSYS honest).",
+        ],
+        "breaking": [],
+        "enable_hint": (
+            "Attach explicitly: load with `allow_patch=1`, then "
+            "`echo 1 > /proc/syscall_track`; `echo 0` restores the original "
+            "instruction. Inert (inventory only) until attached."
+        ),
+    },
 }
 
 

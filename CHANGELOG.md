@@ -6,6 +6,28 @@ recorded here. The current release is always the only one on the GitHub
 release is published (git tags are kept). Detailed per-release notes are
 generated from `versions.json` by `tools/release_notes.py`.
 
+## v2.1.4 — 2026-12-25 — syscall dispatch wave-1 (cachestat/mseal/epoll_pwait2)
+
+**Package:** `module.zip` with **21 modules** (unchanged set), one deepened
+from its 7.4 sources. No new modules, no breaking changes.
+
+### Deepened modules
+
+- `syscall_track` 1.1.0 — module-owned dispatch for 7.4 numbers the vendor
+  table cannot reach (`__NR_syscalls`=449): copied-prologue trampoline on
+  `el0_svc_common` serving `cachestat` (451, own filemap accounting),
+  `mseal` (462, 7.4 validation + seal registry) and `epoll_pwait2` (441,
+  timespec64 conversion + own sigmask handling + `do_epoll_wait`
+  delegation). Unknown numbers fall through to vendor dispatch honestly.
+  Gate: `tests/qemu_syscall_wave_gate.sh`.
+
+### Evidence (this release)
+
+- QEMU: `qemu_syscall_wave_gate` PASS (dispatch=3, cachestat/mseal/
+  epoll_pwait2 counters=1, fallback460=-ENOSYS).
+- Static: `tools/check_versions.py` PASS, `tests/static_checks.sh` PASS,
+  `tools/audit_hook_safety.mjs` files=22 violations=0 warnings=0.
+
 ## v2.1.3 — 2026-12-25 — Landlock domains/rulesets runtime port
 
 **Package:** `module.zip` with **21 modules** (unchanged set), one deepened
