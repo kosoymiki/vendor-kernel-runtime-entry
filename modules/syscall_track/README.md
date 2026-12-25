@@ -9,7 +9,7 @@
 | module | `syscall_track` |
 | version | `1.1.0` |
 | status | observability |
-| artifact sha256 | `6e6c380df0a44529d1e8744f93f6e4df8d5bc9ee69dc29bd8bc363684c6f296e` |
+| artifact sha256 | `9a122cfdcb02739d7b106e057548c37d0c7cdac74dd843a74cbb3104dce03ca9` |
 | gate | `tests/qemu_probe_gate.sh` |
 | track | [`docs/BACKPORT-7.4.md`](../../docs/BACKPORT-7.4.md) |
 

@@ -1,7 +1,7 @@
 {
   "release": {
-    "version": "2.1.4",
-    "versionCode": 21,
+    "version": "2.1.5",
+    "versionCode": 22,
     "date": "2026-12-25"
   },
   "modules": [
@@ -109,7 +109,7 @@
       "name": "syscall_track",
       "version": "1.1.0",
       "status": "observability",
-      "sha256": "6e6c380df0a44529d1e8744f93f6e4df8d5bc9ee69dc29bd8bc363684c6f296e",
+      "sha256": "9a122cfdcb02739d7b106e057548c37d0c7cdac74dd843a74cbb3104dce03ca9",
       "gate": "tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh + tests/qemu_syscall_wave_gate.sh",
       "note": "31-syscall inventory + el0_svc_common trampoline dispatch: own handlers for cachestat(451)/mseal(462)/epoll_pwait2(441) ported from 7.4; unknown numbers fall through to vendor dispatch",
       "body": "Syscall dispatch port:\nel0_svc trampoline\n451/462/441 handlers",

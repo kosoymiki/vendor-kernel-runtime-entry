@@ -211,6 +211,25 @@ HIGHLIGHTS = {
             "instruction. Inert (inventory only) until attached."
         ),
     },
+    "2.1.5": {
+        "title": "Futex2 family handlers (449/454/455/456)",
+        "summary": (
+            "`syscall_track` dispatch gains the futex2 family: `futex_waitv` (449), "
+            "`futex_wake` (454), `futex_wait` (455) and `futex_requeue` (456) with "
+            "7.4 flag validation (`futex2_to_flags`, SIZE_32-only validity) delegated "
+            "to the vendor futex cores."
+        ),
+        "why_upgrade": [
+            "**futex2 handlers:** validation ported from 7.4 `kernel/futex/syscalls.c`; "
+            "`futex_waitv` waits sequentially under a shared absolute deadline "
+            "(5.10 has no `futex_wait_multiple`; -EAGAIN/-ETIMEDOUT semantics kept). "
+            "Gate: `tests/qemu_futex_wave_gate.sh` PASS.",
+        ],
+        "breaking": [],
+        "enable_hint": (
+            "Same attach model as 2.1.4: `allow_patch=1` + `echo 1 > /proc/syscall_track`."
+        ),
+    },
 }
 
 

@@ -1,6 +1,6 @@
 id=h2-runtime-entry
 name=H2 Runtime Entry (unified)
-version=2.1.4
-versionCode=21
+version=2.1.5
+versionCode=22
 author=kosoymiki
 description=Unified runtime entry with embedded growing module base for vendor-frozen kernels (reference RMX3709 5.10.236): 20 modules (kpaniclog, kbootstrap, text-patch/trampoline probes, trackers, deep 7.4 entry points) loaded via ksud insmod in manifest order. Per-target build; not a universal binary.

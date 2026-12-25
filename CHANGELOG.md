@@ -6,6 +6,26 @@ recorded here. The current release is always the only one on the GitHub
 release is published (git tags are kept). Detailed per-release notes are
 generated from `versions.json` by `tools/release_notes.py`.
 
+## v2.1.5 — 2026-12-25 — futex2 syscall handlers
+
+**Package:** `module.zip` with **21 modules** (unchanged set). No new modules,
+no breaking changes.
+
+### Deepened modules
+
+- `syscall_track` dispatch gains the futex2 family: `futex_waitv` (449),
+  `futex_wake` (454), `futex_wait` (455), `futex_requeue` (456) — 7.4 flag
+  validation (`futex2_to_flags`, SIZE_32-only) delegated to the vendor
+  `futex_wait`/`futex_wake`/`futex_requeue` cores; `futex_waitv` waits
+  sequentially under a shared absolute deadline.
+  Gate: `tests/qemu_futex_wave_gate.sh`.
+
+### Evidence (this release)
+
+- QEMU: `qemu_futex_wave_gate` PASS (EAGAIN on mismatch, wake/requeue 0,
+  dispatch=4); wave-1 gate unchanged PASS.
+- Static: `tools/check_versions.py` PASS, `tests/static_checks.sh` PASS.
+
 ## v2.1.4 — 2026-12-25 — syscall dispatch wave-1 (cachestat/mseal/epoll_pwait2)
 
 **Package:** `module.zip` with **21 modules** (unchanged set), one deepened
