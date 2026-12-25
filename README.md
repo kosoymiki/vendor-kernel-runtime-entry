@@ -185,7 +185,7 @@ Full detail, including what text patching does *not* prove: [`docs/ENTRYPOINTS.m
 | [`lsm_track`](modules/lsm_track/) | 1.0.1 | observability | security_* and selinux_* file open / inode permission counters | `device `file_open=486 inode_permission=15399`` · `36d8d890…` |
 | [`tcp_track`](modules/tcp_track/) | 1.0.1 | observability | tcp_v4_connect, inet_csk_accept, tcp_v4_do_rcv counters; tcp_md5_hash absent (honest) | `device `connects=1 accepts=1 rcvs 2→27` · md5 absent` · `5d65e203…` |
 | [`iouring_track`](modules/iouring_track/) | 1.0.1 | observability | __arm64_sys_io_uring_enter/setup counters; argv args from the user pt_regs | `hooks 1/1 · 0 hits (no users)` · `bf72def5…` |
-| [`syscall_track`](modules/syscall_track/) | 1.1.0 | observability | 7.4 syscall wrapper presence + hit inventory (31 wrappers; present/absent honest) | `31 lines · 0/31 present on vendor (honest)` · `b6454151…` |
+| [`syscall_track`](modules/syscall_track/) | 1.1.0 | observability | 31-syscall inventory + el0_svc_common trampoline dispatch with own 7.4 handlers cachestat(451)/mseal(462)/epoll_pwait2(441) | `dispatch gate PASS (3 handlers, fallback -ENOSYS)` · `6e6c380d…` |
 | [`vma_wrap`](modules/vma_wrap/) | 1.1.0 | deep entry | 7.4 `mm/vma.c` lifecycle registry: per-mm shadow intervals with merge/split/trim/modify on mmap/munmap/mprotect/mremap/brk/exit + do_mmap shadow ring | `lifecycle gate PASS (mergeL=1 splits=37 mremaps=1)` · `12dcf37c…` |
 | [`damon_ctl`](modules/damon_ctl/) | 1.1.0 | deep entry | /proc/damon_ctl drives all 21 native damon_reclaim params (15 rw + 6 ro readback) via filp_open/kernel_write | `device params=21 rw=15 ro=6 · writes_ok=6 reads_ok=2` · `397a3373…` |
 | [`landlock_mod`](modules/landlock_mod/) | 1.1.0 | deep entry | Landlock runtime port: own rulesets/domains, restrict layers (level intersection) enforced at file-open kretprobes; legacy allowlist kept | `QEMU gate PASS (allowed+denied+ctrl)` · `23de75f0…` |
@@ -283,7 +283,7 @@ modes.
 | `lsm_track.ko` | `36d8d89092b0338b7b55eaaa6ffe016ce93adbd558a0e9f1d60f2782187300b5` | `tests/qemu_probe_gate.sh` |
 | `tcp_track.ko` | `5d65e2035983de7e69347d91fa1fe401a80522b0fe57c94c290dd1cb4d8ca639` | `tests/qemu_probe_gate.sh` |
 | `iouring_track.ko` | `bf72def5e34c5f4a451102a357fef6071462a5d6e7471072514f8d8d68d29768` | `tests/qemu_probe_gate.sh` |
-| `syscall_track.ko` | `b64541515e50fc0a2b256ffeb2dee21625b8eafaeb22e42fddf90c9cbac7b002` | `tests/qemu_probe_gate.sh` |
+| `syscall_track.ko` | `6e6c380df0a44529d1e8744f93f6e4df8d5bc9ee69dc29bd8bc363684c6f296e` | `tests/qemu_probe_gate.sh` |
 | `vma_wrap.ko` | `12dcf37c9cc41b0be6188d2b5dc67e6bb9a0d34ea487960561caf9a6e0b538b2` | `tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh` |
 | `damon_ctl.ko` | `397a337357b3f90558685c29cc453a764083981a5f22a3a2fab60436e85e3a0d` | `tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh` |
 | `landlock_mod.ko` | `23de75f0f8179513d4a6b77955aa9dbd75730600e29c27266ac0132d64728d6b` | `tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh` |

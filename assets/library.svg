@@ -129,9 +129,9 @@
 <text x="78" y="527" font-family="'JetBrains Mono','SFMono-Regular',ui-monospace,Menlo,Consolas,monospace" font-size="10.5" fill="#22d3ee" font-weight="600">v1.1.0</text>
 <rect x="78" y="535" width="80" height="17" rx="8.5" fill="#22d3ee" fill-opacity="0.12" stroke="#22d3ee" stroke-opacity="0.45"/>
 <text x="85" y="546.56" font-family="'JetBrains Mono','SFMono-Regular',ui-monospace,Menlo,Consolas,monospace" font-size="8.5" fill="#22d3ee" font-weight="600">observability</text>
-<text x="78" y="578" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="9.5" fill="#8fa3bf" font-weight="400">7.4 delta: 31 syscall</text>
-<text x="78" y="593" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="9.5" fill="#8fa3bf" font-weight="400">wrappers present/absent</text>
-<text x="78" y="608" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="9.5" fill="#8fa3bf" font-weight="400">inventory</text>
+<text x="78" y="578" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="9.5" fill="#8fa3bf" font-weight="400">Syscall dispatch port:</text>
+<text x="78" y="593" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="9.5" fill="#8fa3bf" font-weight="400">el0_svc trampoline</text>
+<text x="78" y="608" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="9.5" fill="#8fa3bf" font-weight="400">451/462/441 handlers</text>
 <rect x="297" y="478" width="219" height="148" rx="14" fill="url(#cardg)" stroke="#22314e" stroke-width="1"/>
 <rect x="297" y="478" width="219" height="4" rx="2" fill="#60a5fa" opacity="0.85"/>
 <text x="311" y="508" font-family="'JetBrains Mono','SFMono-Regular',ui-monospace,Menlo,Consolas,monospace" font-size="13" fill="#e8eefb" font-weight="700">vma_wrap</text>
