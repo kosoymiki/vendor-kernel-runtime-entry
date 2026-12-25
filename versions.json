@@ -137,12 +137,12 @@
     },
     {
       "name": "landlock_mod",
-      "version": "1.0.1",
+      "version": "1.1.0",
       "status": "deep entry",
-      "sha256": "a9a802718580c4bfc4a06d95dba66d18da905cd0d633c7d89eb8029fe790ffa7",
-      "gate": "tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh",
-      "note": "kretprobe LSM file-open override: comm-scoped, boundary-aware prefix allowlist, control file exempt; proc write returns errno on error",
-      "body": "kretprobe LSM allowlist;\ncomm-scoped enforce,\ninert by default",
+      "sha256": "23de75f0f8179513d4a6b77955aa9dbd75730600e29c27266ac0132d64728d6b",
+      "gate": "tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh + tests/qemu_landlock_gate.sh",
+      "note": "Landlock domains/rulesets runtime port: own rulesets (handled mask + prefix rules), restrict binds layers to calling task (restrict_me), layer-intersection decisions at security_file_open/selinux_file_open kretprobes; legacy allowlist kept as level-0 form",
+      "body": "Landlock domains:\nrulesets+restrict layers\nLSM file-open enforcement",
       "dir": "modules/landlock_mod"
     },
     {

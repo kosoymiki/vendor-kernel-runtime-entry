@@ -153,12 +153,12 @@
 <rect x="763" y="478" width="219" height="148" rx="14" fill="url(#cardg)" stroke="#22314e" stroke-width="1"/>
 <rect x="763" y="478" width="219" height="4" rx="2" fill="#60a5fa" opacity="0.85"/>
 <text x="777" y="508" font-family="'JetBrains Mono','SFMono-Regular',ui-monospace,Menlo,Consolas,monospace" font-size="13" fill="#e8eefb" font-weight="700">landlock_mod</text>
-<text x="777" y="527" font-family="'JetBrains Mono','SFMono-Regular',ui-monospace,Menlo,Consolas,monospace" font-size="10.5" fill="#60a5fa" font-weight="600">v1.0.1</text>
+<text x="777" y="527" font-family="'JetBrains Mono','SFMono-Regular',ui-monospace,Menlo,Consolas,monospace" font-size="10.5" fill="#60a5fa" font-weight="600">v1.1.0</text>
 <rect x="777" y="535" width="65" height="17" rx="8.5" fill="#60a5fa" fill-opacity="0.12" stroke="#60a5fa" stroke-opacity="0.45"/>
 <text x="784" y="546.56" font-family="'JetBrains Mono','SFMono-Regular',ui-monospace,Menlo,Consolas,monospace" font-size="8.5" fill="#60a5fa" font-weight="600">deep entry</text>
-<text x="777" y="578" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="9.5" fill="#8fa3bf" font-weight="400">kretprobe LSM allowlist;</text>
-<text x="777" y="593" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="9.5" fill="#8fa3bf" font-weight="400">comm-scoped enforce,</text>
-<text x="777" y="608" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="9.5" fill="#8fa3bf" font-weight="400">inert by default</text>
+<text x="777" y="578" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="9.5" fill="#8fa3bf" font-weight="400">Landlock domains:</text>
+<text x="777" y="593" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="9.5" fill="#8fa3bf" font-weight="400">rulesets+restrict layers</text>
+<text x="777" y="608" font-family="'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="9.5" fill="#8fa3bf" font-weight="400">LSM file-open enforcement</text>
 <rect x="996" y="478" width="219" height="148" rx="14" fill="url(#cardg)" stroke="#22314e" stroke-width="1"/>
 <rect x="996" y="478" width="219" height="4" rx="2" fill="#60a5fa" opacity="0.85"/>
 <text x="1010" y="508" font-family="'JetBrains Mono','SFMono-Regular',ui-monospace,Menlo,Consolas,monospace" font-size="13" fill="#e8eefb" font-weight="700">sched_policy</text>

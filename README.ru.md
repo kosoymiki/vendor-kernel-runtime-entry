@@ -190,7 +190,7 @@ CFI-мост — самая интересная часть. `__cfi_check` не�
 | [`syscall_track`](modules/syscall_track/) | 1.1.0 | observability | наличие и хиты 7.4-обёрток syscall (31 обёртка; present/absent честно) | `31 lines · 0/31 present on vendor (честно)` · `b6454151…` |
 | [`vma_wrap`](modules/vma_wrap/) | 1.1.0 | deep entry | реестр жизненного цикла 7.4 `mm/vma.c`: per-mm shadow-интервалы с merge/split/trim/modify на mmap/munmap/mprotect/mremap/brk/exit + shadow-кольцо do_mmap | `lifecycle gate PASS (mergeL=1 splits=37 mremaps=1)` · `12dcf37c…` |
 | [`damon_ctl`](modules/damon_ctl/) | 1.1.0 | deep entry | `/proc/damon_ctl` управляет всеми 21 sysfs-параметром damon_reclaim (15 rw + 6 ro readback) через `filp_open`/`kernel_write` | `device params=21 rw=15 ro=6 · writes_ok=6 reads_ok=2` · `397a3373…` |
-| [`landlock_mod`](modules/landlock_mod/) | 1.0.1 | deep entry | kretprobe LSM-open: comm-scoped boundary allowlist, control-файл exempt, инертен без цели | `device `allowed=55 denied=21` · scoped sh deny + control exempt` · `a9a80271…` |
+| [`landlock_mod`](modules/landlock_mod/) | 1.1.0 | deep entry | runtime-порт Landlock: собственные rulesets/domains, restrict-слои (пересечение уровней) на file-open kretprobe; legacy allowlist сохранён | `QEMU gate PASS (allowed+denied+ctrl)` · `23de75f0…` |
 | [`sched_policy`](modules/sched_policy/) | 1.1.0 | deep entry | слой ops-решений sched_ext: select_cpu/enqueue/dispatch по comm-префиксным правилам {nice,cpu}; nice через workqueue | `probe+SMP PASS · applies считаются` · `29938c44…` |
 | [`cachestat_mod`](modules/cachestat_mod/) | 1.1.0 | deep entry | полный порт 7.4 `filemap_cachestat` + `cs_xas_get_order` + `workingset_test_recent`; hugetlbfs `-EOPNOTSUPP` | `QEMU nr_cache=4096 nr_dirty=1 nr_evicted=4096 · pin/unpin` · `fe558104…` |
 | [`scprobe`](modules/scprobe/) | 1.0.0 | probe | offset-проба `scan_control` (6 строк в dmesg), offset 0x2b/0x2c | `6-line offset probe · offsets 0x2b/0x2c` · `045b4e59…` |
@@ -288,7 +288,7 @@ tools/adapt_kernel.sh --profile profiles/my-device/profile.env --qemu
 | `syscall_track.ko` | `b64541515e50fc0a2b256ffeb2dee21625b8eafaeb22e42fddf90c9cbac7b002` | `tests/qemu_probe_gate.sh` |
 | `vma_wrap.ko` | `12dcf37c9cc41b0be6188d2b5dc67e6bb9a0d34ea487960561caf9a6e0b538b2` | `tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh` |
 | `damon_ctl.ko` | `397a337357b3f90558685c29cc453a764083981a5f22a3a2fab60436e85e3a0d` | `tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh` |
-| `landlock_mod.ko` | `a9a802718580c4bfc4a06d95dba66d18da905cd0d633c7d89eb8029fe790ffa7` | `tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh` |
+| `landlock_mod.ko` | `23de75f0f8179513d4a6b77955aa9dbd75730600e29c27266ac0132d64728d6b` | `tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh` |
 | `sched_policy.ko` | `29938c44f869d2071ed0b4c153bb54f0ffdc22b66bd4cb003fb485cffac85b51` | `tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh` |
 | `cachestat_mod.ko` | `fe55810494edfec65de54bdb62fdbbda7f4e15947921c4c633e08cbe55cfb1dd` | `tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh` |
 | `scprobe.ko` | `045b4e59c3ece136fcceaf43296c6c8391f2f302a05454378cab6e6011dfd81e` | `tests/qemu_probe_gate.sh` |

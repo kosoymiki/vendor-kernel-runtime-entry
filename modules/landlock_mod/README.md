@@ -7,32 +7,43 @@
 | field | value |
 |---|---|
 | module | `landlock_mod` |
-| version | `1.0.1` |
+| version | `1.1.0` |
 | status | deep entry |
-| artifact sha256 | `a9a802718580c4bfc4a06d95dba66d18da905cd0d633c7d89eb8029fe790ffa7` |
+| artifact sha256 | `23de75f0f8179513d4a6b77955aa9dbd75730600e29c27266ac0132d64728d6b` |
 | gate | `tests/qemu_probe_gate.sh + tests/qemu_smp_stress_gate.sh` |
 | track | [`docs/BACKPORT-7.4.md`](../../docs/BACKPORT-7.4.md) |
 
 ## What it does
 
-5.10 has no Landlock. This module adds a runtime entry: **kretprobes** on
-`security_file_open` and `selinux_file_open` — the entry handler stores the `struct file *`,
-the return handler checks the real return value (`regs[0]`) and overrides it with `-EACCES`
-when the open succeeded outside the allowlist. A kprobe `post_handler` at function entry
-sees arguments, not the return value, so a kretprobe is the only correct hook here.
-Enforcement is comm-scoped, boundary-aware (`/a` matches `/a` and `/a/...`, not `/ab`),
-inert without a target comm, and `/proc/landlock_mod` is always allowed for the target so
-enforcement can be switched off from the same shell.
+Runtime port of the 7.4 Landlock semantics (`security/landlock/`,
+`include/uapi/linux/landlock.h`): own **rulesets** (handled-access mask +
+prefix rules granting fs rights) and **domains** bound to the calling
+task via `restrict` (the unit's `restrict_me`: each bound ruleset becomes
+the next layer). Enforcement at kretprobes on `security_file_open` and
+`selinux_file_open` maps the open to fs rights
+(EXECUTE/WRITE_FILE/READ_FILE/READ_DIR from `f_mode`) and requires every
+layer to grant the right via the nearest covering prefix rule — the 7.4
+layer-intersection decision. A miss overrides the return with `-EACCES`.
+The legacy comm-scoped allowlist stays as the level-0 convenience form.
+`/proc/landlock_mod` is always exempt. Creation/removal rights
+(MAKE_*/REMOVE_*/TRUNCATE/REFER...) are stored in rulesets and reported
+in readback; their vendor LSM callbacks are not stable symbols, so the
+decision layer is complete while open-derived rights are the enforced
+subset — stated in the module header, not hidden.
 
 ## Control surface
 
 ```sh
+# Landlock form (rights are 7.4 LANDLOCK_ACCESS_FS_* bit values):
+echo "create 13"                  > /proc/landlock_mod   # handled=EXECUTE|WRITE_FILE|READ_FILE
+echo "add 1 /tmp 4"               > /proc/landlock_mod   # rule: /tmp grants READ_FILE
+echo "restrict 1"                 > /proc/landlock_mod   # bind ruleset as next layer (this task)
+# legacy level-0 form:
 echo "allow /data/local/tmp/app" > /proc/landlock_mod
 echo "target sh"                 > /proc/landlock_mod
 echo "enforce 1"                 > /proc/landlock_mod
-echo "enforce 0"                 > /proc/landlock_mod
 echo clear                       > /proc/landlock_mod
-cat /proc/landlock_mod           # enforce / target / seen / allowed / denied / hooks / allowlist
+cat /proc/landlock_mod           # counters / rulesets / domains / allowlist / hooks
 ```
 193:
 
@@ -40,6 +51,7 @@ cat /proc/landlock_mod           # enforce / target / seen / allowed / denied / 
 
 - build: `tools/build_unified_module.sh` (target `landlock_mod`, embedded in the unified `module.zip`)
 - probe gate: `tests/qemu_probe_gate.sh` on the stock Image
+- landlock gate: `tests/qemu_landlock_gate.sh` (create/add/restrict + allowed/denied/control opens)
 - SMP stress gate: `tests/qemu_smp_stress_gate.sh` (4 vCPU MTTCG, forked load)
 - device: `tests/device_deep_test.sh` (one module per call, synced breadcrumb)
 - static hook audit: `node tools/audit_hook_safety.mjs`
