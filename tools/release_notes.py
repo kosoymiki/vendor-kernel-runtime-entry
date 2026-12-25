@@ -166,6 +166,28 @@ HIGHLIGHTS = {
             "`/proc/alloc_tag` need no enablement."
         ),
     },
+    "2.1.3": {
+        "title": "Landlock domains/rulesets runtime port",
+        "summary": (
+            "`landlock_mod` 1.1.0 ports the 7.4 Landlock semantics as a runtime module: "
+            "own rulesets (handled-access mask + prefix rules granting "
+            "LANDLOCK_ACCESS_FS_* rights), `restrict` binding rulesets as domain "
+            "layers to the calling task, and layer-intersection enforcement at the "
+            "file-open kretprobes. The legacy comm allowlist remains as the level-0 "
+            "form."
+        ),
+        "why_upgrade": [
+            "**`landlock_mod` 1.1.0:** `create <handled>` / `add <id> <prefix> <rights>` "
+            "/ `restrict <id>` / `drop <id>` commands on `/proc/landlock_mod`; "
+            "decisions mirror the 7.4 domain layer walk (every layer must grant). "
+            "Gate: `tests/qemu_landlock_gate.sh` PASS (allowed/denied/control opens).",
+        ],
+        "breaking": [],
+        "enable_hint": (
+            "Domains bind only via `restrict` (CAP_SYS_ADMIN) from the task itself; "
+            "the legacy `target`/`enforce` form is unchanged and inert without a target."
+        ),
+    },
 }
 
 

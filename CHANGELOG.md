@@ -6,6 +6,27 @@ recorded here. The current release is always the only one on the GitHub
 release is published (git tags are kept). Detailed per-release notes are
 generated from `versions.json` by `tools/release_notes.py`.
 
+## v2.1.3 — 2026-12-25 — Landlock domains/rulesets runtime port
+
+**Package:** `module.zip` with **21 modules** (unchanged set), one deepened
+from its 7.4 sources. No new modules, no breaking changes.
+
+### Deepened modules
+
+- `landlock_mod` 1.1.0 — own rulesets (handled-access mask + prefix rules
+  granting 7.4 `LANDLOCK_ACCESS_FS_*` rights), `restrict` binding rulesets
+  as domain layers to the calling task (restrict_me semantics), and
+  layer-intersection enforcement at the `security_file_open`/
+  `selinux_file_open` kretprobes. The legacy comm allowlist remains as
+  the level-0 form. Gate: `tests/qemu_landlock_gate.sh`.
+
+### Evidence (this release)
+
+- QEMU: `qemu_landlock_gate` PASS (create/add/restrict, allowed/denied/
+  control opens, counters created=1 restricted=1 denied=1).
+- Static: `tools/check_versions.py` PASS, `tests/static_checks.sh` PASS,
+  `tools/audit_hook_safety.mjs` files=22 violations=0 warnings=0.
+
 ## v2.1.2 — 2026-12-24 — queue-2 backports: VMA lifecycle, codetag semantics, sched_ext ops
 
 **Package:** `module.zip` with **21 modules** (unchanged set), three deepened
