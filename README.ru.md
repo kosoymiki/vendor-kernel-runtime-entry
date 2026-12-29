@@ -198,6 +198,7 @@ CFI-мост — самая интересная часть. `__cfi_check` не�
 | [`vmscan_hook`](modules/vmscan_hook/) | 1.5.1 | экспериментальный | кастомный `shrink_lruvec`, 4-списковая сортировка, entry-хук `shrink_node_memcgs`; SMP-guard `allow_patch=0` | ``calls=89 scans=18903 moved=9374640` · SMP guard` · `255771ed…` |
 | [`ktramp`](modules/ktramp/) | 1.6.0 | экспериментальный | Stage K/L/M/N MGLRU parity (режим 4: семантические часы lru_gen 7.4) + `allow_patch` opt-in + SMP-guard | `Stage N: sem=1,3,32,0,0 seqmax=6 seqmin=3/3 · gates PASS` · `c9ebea26…` |
 | [`tcp_md5`](modules/tcp_md5/) | 1.0.0 | deep entry | собственный бэкпорт RFC 2385 TCP MD5SIG (порт 7.4) независимо от `CONFIG_TCP_MD5SIG=n`: 8 stop_machine-трамплинов, таблица ключей /proc, проверка LOCAL_IN (только IPv4/MD5) | `device fails=0 · tx_signed=19 rx_ok=20 · rx_bad=2` · `bc797175…` |
+| [`ntsync`](modules/ntsync/) | 1.0.0 | deep entry | runtime-порт ntsync 7.4: miscdevice /dev/ntsync, anon-объекты sem/mutex/event, wait_any/wait_all, все 14 ioctl | `QEMU gate PASS (sem/event/timeout)` · `186682b3…` |
 
 Смысл проекта — именно библиотека: каждый модуль собирается из этого дерева
 одним builder'ом, проходит QEMU-гейт и поставляется вместе со своим evidence.
@@ -296,6 +297,7 @@ tools/adapt_kernel.sh --profile profiles/my-device/profile.env --qemu
 | `vmscan_hook.ko` | `255771ed0649e06e67e9921735aa4762815074456ec8e6bc25344235a7063fe3` | `tests/qemu_vmscan_hook_gate.sh` |
 | `ktramp.ko` | `c9ebea2683238227c36db5858531ee5a1908ca3da5c83ccc55988e2effdeae18` | `tests/qemu_ktramp_gate.sh + tests/qemu_ktramp_stageN_gate.sh` |
 | `tcp_md5.ko` | `bc797175aa49471b2ae270e67fa604f7197b034440b195c114651c9a4e71d1dc` | `tests/qemu_tcp_md5_gate.sh + tests/qemu_smp_stress_gate.sh` |
+| `ntsync.ko` | `186682b3445f4e87dd02b726ed90cfbcc4349f7005e0f0955eafdad2c1ed9e79` | `tests/qemu_ntsync_gate.sh + tests/qemu_probe_gate.sh` |
 
 Измерено в QEMU на точном стоковом `Image` (`-smp 1`, `maxcpus=1`; SMP stress-гейт — `-smp 4` MTTCG) — обновлено 2026-12-21 под артефакты, закреплённые выше:
 
@@ -348,6 +350,7 @@ QEMU и явным списком пробелов; дельта 5.10 → 7.4 и
 
 | тег | что вошло |
 |---|---|
+| [v2.1.6](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v2.1.6) | новый модуль `ntsync` (22-й): runtime-порт NT-примитивов 7.4, /dev/ntsync sem/mutex/event + wait_any/wait_all |
 | [v2.1.5](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v2.1.5) | обработчики futex2 449/454/455/456 в диспетчере syscall_track (валидация 7.4, делегирование в vendor-ядро) |
 | [v2.1.4](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v2.1.4) | `syscall_track` 1.1.0: trampoline-диспетчер el0_svc, собственные обработчики cachestat(451)/mseal(462)/epoll_pwait2(441) из 7.4 |
 | [v2.1.3](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v2.1.3) | `landlock_mod` 1.1.0: runtime-порт доменов/правил Landlock (собственные rulesets, restrict-слои, enforcement на file-open) |
@@ -414,7 +417,7 @@ panic, повредить память или окирпичить устрой�
 ```
 assets/      одиннадцать генерируемых SVG (banner, advantages, pipeline, package, hook, architecture, matrix, roadmap, evidence, library, deep-modules)
 kernel/      исходник базового модуля + CFI-мост
-modules/     21 исходник модуля: probe, 8 observability-трекеров, 6 глубоких точек входа 7.4
+modules/     22 исходника модуля: probe, 8 observability-трекеров, 6 глубоких точек входа 7.4
 module/      шаблон пакета KernelSU / ReSukiSU + единый runtime loader
 tools/       сборщик под цель, сборщик единого модуля, hook-safety линтер, ELF/ABI/CRC-гейты, delta + asset-тулинг
 profiles/    профили целей (референс: RMX3709 5.10.236)

@@ -1,8 +1,8 @@
 {
   "release": {
-    "version": "2.1.5",
-    "versionCode": 22,
-    "date": "2026-12-25"
+    "version": "2.1.6",
+    "versionCode": 23,
+    "date": "2026-12-29"
   },
   "modules": [
     {
@@ -214,6 +214,16 @@
       "note": "own RFC 2385 TCP MD5SIG backport (7.4 port) independent of CONFIG_TCP_MD5SIG=n: /proc/tcp_md5 key table, 8 stop_machine prologue trampolines (options builders, options_write, send_check, send_synack, send_reset, send_ack), netfilter LOCAL_IN verify",
       "body": "Own TCP MD5SIG:\n7.4 md5 + option\nbuilders + hashing +\nLOCAL_IN verify",
       "dir": "modules/tcp_md5"
+    },
+    {
+      "name": "ntsync",
+      "version": "1.0.0",
+      "status": "deep entry",
+      "sha256": "186682b3445f4e87dd02b726ed90cfbcc4349f7005e0f0955eafdad2c1ed9e79",
+      "gate": "tests/qemu_ntsync_gate.sh + tests/qemu_probe_gate.sh",
+      "note": "7.4 ntsync runtime port: /dev/ntsync miscdevice, anon sem/mutex/event objects, wait_any/wait_all with deadlines, all 14 ioctls",
+      "body": "NT sync primitives:\nsem/mutex/event\nwait_any/wait_all",
+      "dir": "modules/ntsync"
     }
   ],
   "evidence": {

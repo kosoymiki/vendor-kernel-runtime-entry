@@ -230,6 +230,24 @@ HIGHLIGHTS = {
             "Same attach model as 2.1.4: `allow_patch=1` + `echo 1 > /proc/syscall_track`."
         ),
     },
+    "2.1.6": {
+        "title": "New ntsync module: 7.4 NT synchronization primitives (22 modules)",
+        "summary": (
+            "New 22nd module `ntsync`: runtime port of the 7.4 ntsync driver — "
+            "own `/dev/ntsync` miscdevice, anon-inode sem/mutex/event objects, "
+            "wait_any/wait_all with deadlines, all 14 UAPI ioctls."
+        ),
+        "why_upgrade": [
+            "**New module `ntsync`:** sem/mutex/event objects with the 7.4 wait "
+            "semantics (layer-atomic take with rollback for wait-all, monotonic/"
+            "realtime deadlines). Gate: `tests/qemu_ntsync_gate.sh` PASS.",
+        ],
+        "breaking": [],
+        "enable_hint": (
+            "Open `/dev/ntsync` (dynamic minor) and use the standard ntsync ioctls; "
+            "Wine/Proton ntsync paths work unchanged."
+        ),
+    },
 }
 
 

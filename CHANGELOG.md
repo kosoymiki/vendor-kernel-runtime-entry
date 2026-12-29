@@ -6,6 +6,24 @@ recorded here. The current release is always the only one on the GitHub
 release is published (git tags are kept). Detailed per-release notes are
 generated from `versions.json` by `tools/release_notes.py`.
 
+## v2.1.6 — 2026-12-29 — new ntsync module (22 modules)
+
+**Package:** `module.zip` with **22 modules**. One new module, no breaking
+changes.
+
+### New modules
+
+- `ntsync` 1.0.0 — runtime port of the 7.4 ntsync driver: own
+  `/dev/ntsync` miscdevice, anon-inode sem/mutex/event objects,
+  `WAIT_ANY`/`WAIT_ALL` with deadlines and atomic take/rollback, all 14
+  UAPI ioctls. Gate: `tests/qemu_ntsync_gate.sh`.
+
+### Evidence (this release)
+
+- QEMU: `qemu_ntsync_gate` PASS (sem acquire/release, event set/wait/
+  timeout -ETIMEDOUT).
+- Static: `tools/check_versions.py` PASS, `tests/static_checks.sh` PASS.
+
 ## v2.1.5 — 2026-12-25 — futex2 syscall handlers
 
 **Package:** `module.zip` with **21 modules** (unchanged set). No new modules,

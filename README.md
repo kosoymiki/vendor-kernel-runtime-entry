@@ -170,7 +170,7 @@ Full detail, including what text patching does *not* prove: [`docs/ENTRYPOINTS.m
 ## Module library
 
 <p align="center">
-  <img src="assets/library.svg" alt="Module library: 21 versioned modules (observability, probes, deep 7.4 entry points)" width="100%">
+  <img src="assets/library.svg" alt="Module library: 22 versioned modules (observability, probes, deep 7.4 entry points)" width="100%">
 </p>
 
 | module | version | status | what it proves | evidence |
@@ -196,6 +196,7 @@ Full detail, including what text patching does *not* prove: [`docs/ENTRYPOINTS.m
 | [`vmscan_hook`](modules/vmscan_hook/) | 1.5.1 | experimental | custom shrink_lruvec + four-list sort + shrink_node_memcgs entry hook; SMP-guarded text patch (allow_patch=0) | ``calls=89 scans=18903 moved=9374640` · SMP guard` · `255771ed…` |
 | [`ktramp`](modules/ktramp/) | 1.6.0 | experimental | Stage K/L/M/N MGLRU parity (mode 4: 7.4 lru_gen semantic clock) + allow_patch opt-in (default 0) + SMP guard | `Stage N: sem=1,3,32,0,0 seqmax=6 seqmin=3/3 · gates PASS` · `c9ebea26…` |
 | [`tcp_md5`](modules/tcp_md5/) | 1.0.0 | deep entry | own RFC 2385 TCP MD5SIG backport (7.4 port) independent of `CONFIG_TCP_MD5SIG=n`: 8 stop_machine trampolines, /proc key table, LOCAL_IN verify (IPv4/MD5 only) | `device fails=0 · tx_signed=19 rx_ok=20 · rx_bad=2` · `bc797175…` |
+| [`ntsync`](modules/ntsync/) | 1.0.0 | deep entry | 7.4 ntsync runtime port: /dev/ntsync miscdevice, anon sem/mutex/event objects, wait_any/wait_all, all 14 ioctls | `QEMU gate PASS (sem/event/timeout)` · `186682b3…` |
 
 The library is the point of the project: each module is built from this tree by
 one builder, gated in QEMU, and shipped with its evidence. New backports
@@ -294,6 +295,7 @@ modes.
 | `vmscan_hook.ko` | `255771ed0649e06e67e9921735aa4762815074456ec8e6bc25344235a7063fe3` | `tests/qemu_vmscan_hook_gate.sh` |
 | `ktramp.ko` | `c9ebea2683238227c36db5858531ee5a1908ca3da5c83ccc55988e2effdeae18` | `tests/qemu_ktramp_gate.sh + tests/qemu_ktramp_stageN_gate.sh` |
 | `tcp_md5.ko` | `bc797175aa49471b2ae270e67fa604f7197b034440b195c114651c9a4e71d1dc` | `tests/qemu_tcp_md5_gate.sh + tests/qemu_smp_stress_gate.sh` |
+| `ntsync.ko` | `186682b3445f4e87dd02b726ed90cfbcc4349f7005e0f0955eafdad2c1ed9e79` | `tests/qemu_ntsync_gate.sh + tests/qemu_probe_gate.sh` |
 
 Measured on QEMU with the exact stock `Image` (`-smp 1`, `maxcpus=1`; the SMP stress gate runs `-smp 4` MTTCG) — refreshed 2026-12-21 against the artifacts pinned above:
 
@@ -347,6 +349,7 @@ explicit gap list; the 5.10 → 7.4 delta is measured in
 
 | tag | what landed |
 |---|---|
+| [v2.1.6](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v2.1.6) | new `ntsync` module (22nd): 7.4 NT sync primitives runtime port, /dev/ntsync sem/mutex/event + wait_any/wait_all |
 | [v2.1.5](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v2.1.5) | futex2 handlers 449/454/455/456 in syscall_track dispatch (7.4 validation, vendor core delegation) |
 | [v2.1.4](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v2.1.4) | `syscall_track` 1.1.0: el0_svc trampoline dispatch, own cachestat(451)/mseal(462)/epoll_pwait2(441) handlers from 7.4 |
 | [v2.1.3](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v2.1.3) | `landlock_mod` 1.1.0: Landlock domains/rulesets runtime port (own rulesets, restrict layers, LSM file-open enforcement) |
@@ -418,7 +421,7 @@ Read [`docs/SECURITY.md`](docs/SECURITY.md) before loading anything on a device.
 ```
 assets/      eleven generated SVGs (banner, advantages, pipeline, package, hook, architecture, matrix, roadmap, evidence, library, deep-modules)
 kernel/      base module source + CFI bridge
-modules/     21 module sources: probes, 8 observability trackers, 6 deep 7.4 entry points
+modules/     22 module sources: probes, 8 observability trackers, 6 deep 7.4 entry points
 module/      KernelSU / ReSukiSU package template + unified runtime loader
 tools/       per-target builder, unified module builder, hook-safety linter, ELF/ABI/CRC gates, delta + asset tooling
 profiles/    target profiles (reference: RMX3709 5.10.236)
