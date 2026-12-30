@@ -307,7 +307,7 @@ tcp_md5)
   echo 0 > /proc/tcp_md5
   bc "enable (stop_machine patch on SMP)"
   echo enable > /proc/tcp_md5; r=$?
-  [ $r = 0 ] && has "hooks_patched=8" /proc/tcp_md5 && ok "enabled rc=0 hooks_patched=8" || bad "enable rc=$r"
+  [ $r = 0 ] && has "hooks_patched=11" /proc/tcp_md5 && ok "enabled rc=0 hooks_patched=11" || bad "enable rc=$r"
   echo "add 47878 127.0.0.1 devkey1" > /proc/tcp_md5; r=$?
   echo "add * 127.0.0.1 devkey1" > /proc/tcp_md5; r2=$?
   [ $r = 0 ] && [ $r2 = 0 ] && ok "keys added" || bad "key add rc=$r/$r2"
@@ -324,6 +324,36 @@ tcp_md5)
   if python3 "$(dirname "$0")/tcp_md5_dev.py" badkey; then ok "bad-key connection dropped"; else bad "bad-key connection accepted"; fi
   rb=$(grep -o 'rx_bad=[0-9]*' /proc/tcp_md5 | head -1 | cut -d= -f2)
   [ "${rb:-0}" -gt 0 ] && ok "rx_bad counted ($rb)" || bad "rx_bad=0"
+  bc "IPv6 MD5 ok case"
+  echo flush > /proc/tcp_md5
+  echo "add v6 47879 ::1 devkey1" > /proc/tcp_md5
+  echo "add v6 * ::1 devkey1" > /proc/tcp_md5
+  if python3 "$(dirname "$0")/tcp_md5_dev.py" v6ok; then ok "IPv6 MD5 loopback handshake + data"; else bad "IPv6 MD5 loopback failed"; fi
+  v6s=$(grep -o 'v6_signed=[0-9]*' /proc/tcp_md5 | head -1 | cut -d= -f2)
+  [ "${v6s:-0}" -gt 0 ] && ok "v6_signed counted ($v6s)" || bad "v6_signed=0"
+  bc "IPv6 MD5 badkey"
+  echo flush > /proc/tcp_md5
+  echo "add v6 47879 ::1 devkey1" > /proc/tcp_md5
+  echo "add v6 * ::1 devkeyX" > /proc/tcp_md5
+  if python3 "$(dirname "$0")/tcp_md5_dev.py" v6badkey; then ok "IPv6 bad-key dropped"; else bad "IPv6 bad-key accepted"; fi
+  bc "TCP-AO HMAC-SHA256 (IPv4) ok case"
+  echo flush > /proc/tcp_md5
+  AOKEY='hex:0102030405060708090a0b0c0d0e0f10'
+  echo "ao add 47880 127.0.0.1 2 7 7 16 $AOKEY" > /proc/tcp_md5
+  echo "ao add * 127.0.0.1 2 7 7 16 $AOKEY" > /proc/tcp_md5
+  if python3 "$(dirname "$0")/tcp_md5_dev.py" ao_ok; then ok "TCP-AO IPv4 handshake + data"; else bad "TCP-AO IPv4 failed"; fi
+  ao=$(grep -o 'ao_ok=[0-9]*' /proc/tcp_md5 | head -1 | cut -d= -f2)
+  [ "${ao:-0}" -gt 0 ] && ok "ao_ok counted ($ao)" || bad "ao_ok=0"
+  bc "TCP-AO IPv4 badkey"
+  echo flush > /proc/tcp_md5
+  echo "ao add 47880 127.0.0.1 2 7 7 16 $AOKEY" > /proc/tcp_md5
+  echo "ao add * 127.0.0.1 2 7 7 16 hex:101112131415161718191a1b1c1d1e20" > /proc/tcp_md5
+  if python3 "$(dirname "$0")/tcp_md5_dev.py" ao_badkey; then ok "TCP-AO bad-key dropped"; else bad "TCP-AO bad-key accepted"; fi
+  bc "TCP-AO AES-128-CMAC (IPv6) ok case"
+  echo flush > /proc/tcp_md5
+  echo "ao add v6 47881 ::1 3 9 9 16 $AOKEY" > /proc/tcp_md5
+  echo "ao add v6 * ::1 3 9 9 16 $AOKEY" > /proc/tcp_md5
+  if python3 "$(dirname "$0")/tcp_md5_dev.py" ao_v6ok; then ok "TCP-AO IPv6 CMAC handshake + data"; else bad "TCP-AO IPv6 CMAC failed"; fi
   bc "disable"
   echo disable > /proc/tcp_md5; r=$?
   [ $r = 0 ] && has "hooks_patched=0" /proc/tcp_md5 && ok "disabled hooks restored" || bad "disable rc=$r"

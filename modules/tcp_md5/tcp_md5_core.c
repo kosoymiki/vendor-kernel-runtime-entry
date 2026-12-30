@@ -1,5 +1,6 @@
-// tcp_md5 — F-009: own TCP MD5SIG (RFC 2385) implementation for IPv4 that
-// works although the reference kernel is built with CONFIG_TCP_MD5SIG=n.
+// tcp_md5 — F-009: own TCP MD5SIG (RFC 2385) + TCP-AO (RFC 5925/5926)
+// implementation for IPv4 and IPv6 that works although the reference kernel
+// is built with CONFIG_TCP_MD5SIG=n and CONFIG_TCP_AO=n.
 //
 // What is ported from the newest 7.4 sources:
 //   * lib/crypto/md5.c + include/crypto/md5.h: the md5_ctx synchronous MD5
@@ -43,23 +44,27 @@
 //     that triggered the reply.
 // Best-match score = laddr_set*4 + lport_set*2 + prefixlen.
 //
-// Scope: IPv4 only (like the F-009 net/ipv4 focus); CONFIG_SMC / CONFIG_MPTCP
-// are not set on the reference kernel, so the kernel's smc_/mptcp_ option
-// blocks are compile-time no-ops and are not compiled into the port. cgroup
-// BPF header-option programs are handled by delegating to the original
-// kernel option builder when no MD5 key applies to the socket, and the
-// conflict (BPF hdr-opt flag + MD5 key on one socket) is counted.
+// TCP-AO port from 7.4 net/ipv4/tcp_ao.c + net/ipv6/tcp_ao.c + tcp_output.c:
+// RFC 5926 KDF (counter=1, label="TCP-AO", 4/6 context, outlen=digest*8),
+// traffic keys, SNE, pseudo-header, header/payload hash, kind-29 option,
+// keyid lookup (sndid/rcvid), algorithm enum 1=HMAC-SHA1, 2=HMAC-SHA256,
+// 3=AES-128-CMAC. Crypto is self-contained (MD5, SHA-1, SHA-256, HMAC,
+// AES-128 + CMAC RFC 4493), checked against RFC vectors and OpenSSL.
+//
+// Scope: IPv4 + IPv6, MD5 + TCP-AO. CONFIG_SMC / CONFIG_MPTCP are not set
+// on the reference kernel, so smc_/mptcp_ option blocks are compile-time
+// no-ops. cgroup BPF header-option programs are handled by delegating to
+// the original kernel option builder when no key applies to the socket.
 //
 // Control surface (/proc/tcp_md5, 0600):
-//   echo enable            -> install + patch the trampolines, register the
-//                             LOCAL_IN netfilter verify hook (needs
-//                             insmod tcp_md5.allow_patch=1)
-//   echo disable           -> stop checking/signing, unpatch everything
-//   echo add <lport|*> [<laddr>] <raddr>[/<prefix>] <key|hex:...> >
-//   echo del <lport|*> [<laddr>] <raddr>[/<prefix>] >
-//   echo flush             -> drop all keys
-//   echo 0                 -> reset counters
-//   cat  /proc/tcp_md5     -> state, counters, hook table, keys
+//   echo enable                       -> install trampolines + v4/v6 LOCAL_IN
+//                                        verify hooks (needs allow_patch=1)
+//   echo disable                      -> stop checking/signing, unpatch
+//   echo add <lport|*> [<laddr>] <raddr>[/<prefix>] <key|hex:...>
+//   echo ao add <lport|*> [<laddr>] <raddr>[/<prefix6>] <algo> <keyid> <maclen> <key>
+//   echo ao del <lport|*> [<laddr>] <raddr>[/<prefix6>]
+//   echo del / flush / 0              -> delete keys, drop all, reset counters
+//   cat  /proc/tcp_md5                -> state, counters, hook table, keys
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
@@ -83,6 +88,14 @@
 #include <linux/netdevice.h>
 #include <linux/netfilter.h>
 #include <linux/netfilter_ipv4.h>
+#include <linux/netfilter_ipv6.h>
+#include <linux/ipv6.h>
+#include <linux/bitops.h>
+#include <asm/unaligned.h>
+#include <net/ipv6.h>
+#include <net/ip6_checksum.h>
+#include <net/ip6_route.h>
+#include <net/inet6_connection_sock.h>
 #include <linux/percpu.h>
 #include <linux/tcp.h>
 #include <net/tcp.h>
@@ -301,6 +314,475 @@ static void tmd5_final(struct tmd5_ctx *ctx, u8 out[TMD5_DIGEST_SIZE])
 }
 
 /* ---------------------------------------------------------------------- */
+/* TCP-AO constants + self-contained crypto (RFC 5925/5926)               */
+/* ---------------------------------------------------------------------- */
+
+#define TMD5_AO_ALGO_HMAC_SHA1		1
+#define TMD5_AO_ALGO_HMAC_SHA256	2
+#define TMD5_AO_ALGO_CMAC_AES128	3
+#define TMD5_AO_DIGEST_MAX		32
+#define TMD5_AO_KEYF_EXCLUDE_OPT	2
+#define TMD5_OPT_AO			29
+#define TMD5_AO_MAXKEYLEN		80
+#define TMD5_AO_MACLEN_DEFAULT		12
+
+struct tmd5_ao_hdr {
+	u8 kind;
+	u8 length;
+	u8 keyid;
+	u8 rnext_keyid;
+};
+
+static inline unsigned int tmd5_ao_digest_size(u8 algo)
+{
+	switch (algo) {
+	case TMD5_AO_ALGO_HMAC_SHA1:	return 20;
+	case TMD5_AO_ALGO_HMAC_SHA256:	return 32;
+	case TMD5_AO_ALGO_CMAC_AES128:	return 16;
+	default:			return 0;
+	}
+}
+
+static inline unsigned int tmd5_ao_len_aligned(u8 maclen)
+{
+	return (maclen + sizeof(struct tmd5_ao_hdr) + 3U) & ~3U;
+}
+
+/* --- SHA-1 (FIPS 180-1), used by HMAC-SHA1 ---------------------------- */
+struct tmd5_sha1_ctx {
+	u32 h[5];
+	unsigned long long bytes;
+	u8 buf[64];
+};
+
+static void tmd5_sha1_block(struct tmd5_sha1_ctx *c, const u8 *p)
+{
+	u32 w[80];
+	unsigned int i;
+	u32 a, b, cc, d, e;
+
+	for (i = 0; i < 16; i++)
+		w[i] = get_unaligned_be32(p + i * 4);
+	for (i = 16; i < 80; i++)
+		w[i] = rol32(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+	a = c->h[0]; b = c->h[1]; cc = c->h[2]; d = c->h[3]; e = c->h[4];
+	for (i = 0; i < 80; i++) {
+		u32 f, k, tmp;
+
+		if (i < 20) { f = (b & cc) | (~b & d); k = 0x5a827999U; }
+		else if (i < 40) { f = b ^ cc ^ d; k = 0x6ed9eba1U; }
+		else if (i < 60) { f = (b & cc) | (b & d) | (cc & d); k = 0x8f1bbcdcU; }
+		else { f = b ^ cc ^ d; k = 0xca62c1d6U; }
+		tmp = rol32(a, 5) + f + e + k + w[i];
+		e = d; d = cc; cc = rol32(b, 30); b = a; a = tmp;
+	}
+	c->h[0] += a; c->h[1] += b; c->h[2] += cc; c->h[3] += d; c->h[4] += e;
+}
+
+static void tmd5_sha1_init(struct tmd5_sha1_ctx *c)
+{
+	c->h[0] = 0x67452301U; c->h[1] = 0xefcdab89U; c->h[2] = 0x98badcfeU;
+	c->h[3] = 0x10325476U; c->h[4] = 0xc3d2e1f0U;
+	c->bytes = 0;
+}
+
+static void tmd5_sha1_update(struct tmd5_sha1_ctx *c, const u8 *data, size_t len)
+{
+	size_t off = (size_t)(c->bytes & 63);
+
+	c->bytes += len;
+	if (off) {
+		size_t n = min_t(size_t, 64 - off, len);
+
+		memcpy(c->buf + off, data, n);
+		data += n;
+		len -= n;
+		if (off + n == 64)
+			tmd5_sha1_block(c, c->buf);
+	}
+	while (len >= 64) {
+		tmd5_sha1_block(c, data);
+		data += 64;
+		len -= 64;
+	}
+	if (len)
+		memcpy(c->buf, data, len);
+}
+
+static void tmd5_sha1_final(struct tmd5_sha1_ctx *c, u8 out[20])
+{
+	unsigned long long bits = c->bytes * 8;
+	size_t off = (size_t)(c->bytes & 63);
+	int i;
+
+	c->buf[off++] = 0x80;
+	if (off > 56) {
+		while (off < 64)
+			c->buf[off++] = 0;
+		tmd5_sha1_block(c, c->buf);
+		off = 0;
+	}
+	while (off < 56)
+		c->buf[off++] = 0;
+	put_unaligned_be64(bits, c->buf + 56);
+	tmd5_sha1_block(c, c->buf);
+	for (i = 0; i < 5; i++)
+		put_unaligned_be32(c->h[i], out + i * 4);
+}
+
+/* --- SHA-256 (FIPS 180-4), used by HMAC-SHA256 ------------------------ */
+static const u32 tmd5_sha256_k[64] = {
+	0x428a2f98U, 0x71374491U, 0xb5c0fbcfU, 0xe9b5dba5U, 0x3956c25bU, 0x59f111f1U,
+	0x923f82a4U, 0xab1c5ed5U, 0xd807aa98U, 0x12835b01U, 0x243185beU, 0x550c7dc3U,
+	0x72be5d74U, 0x80deb1feU, 0x9bdc06a7U, 0xc19bf174U, 0xe49b69c1U, 0xefbe4786U,
+	0x0fc19dc6U, 0x240ca1ccU, 0x2de92c6fU, 0x4a7484aaU, 0x5cb0a9dcU, 0x76f988daU,
+	0x983e5152U, 0xa831c66dU, 0xb00327c8U, 0xbf597fc7U, 0xc6e00bf3U, 0xd5a79147U,
+	0x06ca6351U, 0x14292967U, 0x27b70a85U, 0x2e1b2138U, 0x4d2c6dfcU, 0x53380d13U,
+	0x650a7354U, 0x766a0abbU, 0x81c2c92eU, 0x92722c85U, 0xa2bfe8a1U, 0xa81a664bU,
+	0xc24b8b70U, 0xc76c51a3U, 0xd192e819U, 0xd6990624U, 0xf40e3585U, 0x106aa070U,
+	0x19a4c116U, 0x1e376c08U, 0x2748774cU, 0x34b0bcb5U, 0x391c0cb3U, 0x4ed8aa4aU,
+	0x5b9cca4fU, 0x682e6ff3U, 0x748f82eeU, 0x78a5636fU, 0x84c87814U, 0x8cc70208U,
+	0x90befffaU, 0xa4506cebU, 0xbef9a3f7U, 0xc67178f2U,
+};
+
+struct tmd5_sha256_ctx {
+	u32 h[8];
+	unsigned long long bytes;
+	u8 buf[64];
+};
+
+static void tmd5_sha256_block(struct tmd5_sha256_ctx *c, const u8 *p)
+{
+	u32 w[64], a, b, cc, d, e, f, g, h;
+	unsigned int i;
+
+	for (i = 0; i < 16; i++)
+		w[i] = get_unaligned_be32(p + i * 4);
+	for (i = 16; i < 64; i++) {
+		u32 s0 = ror32(w[i - 15], 7) ^ ror32(w[i - 15], 18) ^ (w[i - 15] >> 3);
+		u32 s1 = ror32(w[i - 2], 17) ^ ror32(w[i - 2], 19) ^ (w[i - 2] >> 10);
+
+		w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+	}
+	a = c->h[0]; b = c->h[1]; cc = c->h[2]; d = c->h[3];
+	e = c->h[4]; f = c->h[5]; g = c->h[6]; h = c->h[7];
+	for (i = 0; i < 64; i++) {
+		u32 s1 = ror32(e, 6) ^ ror32(e, 11) ^ ror32(e, 25);
+		u32 ch = (e & f) ^ (~e & g);
+		u32 t1 = h + s1 + ch + tmd5_sha256_k[i] + w[i];
+		u32 s0 = ror32(a, 2) ^ ror32(a, 13) ^ ror32(a, 22);
+		u32 maj = (a & b) ^ (a & cc) ^ (b & cc);
+		u32 t2 = s0 + maj;
+
+		h = g; g = f; f = e; e = d + t1;
+		d = cc; cc = b; b = a; a = t1 + t2;
+	}
+	c->h[0] += a; c->h[1] += b; c->h[2] += cc; c->h[3] += d;
+	c->h[4] += e; c->h[5] += f; c->h[6] += g; c->h[7] += h;
+}
+
+static void tmd5_sha256_init(struct tmd5_sha256_ctx *c)
+{
+	c->h[0] = 0x6a09e667U; c->h[1] = 0xbb67ae85U;
+	c->h[2] = 0x3c6ef372U; c->h[3] = 0xa54ff53aU;
+	c->h[4] = 0x510e527fU; c->h[5] = 0x9b05688cU;
+	c->h[6] = 0x1f83d9abU; c->h[7] = 0x5be0cd19U;
+	c->bytes = 0;
+}
+
+static void tmd5_sha256_update(struct tmd5_sha256_ctx *c, const u8 *data, size_t len)
+{
+	size_t off = (size_t)(c->bytes & 63);
+
+	c->bytes += len;
+	if (off) {
+		size_t n = min_t(size_t, 64 - off, len);
+
+		memcpy(c->buf + off, data, n);
+		data += n;
+		len -= n;
+		if (off + n == 64)
+			tmd5_sha256_block(c, c->buf);
+	}
+	while (len >= 64) {
+		tmd5_sha256_block(c, data);
+		data += 64;
+		len -= 64;
+	}
+	if (len)
+		memcpy(c->buf, data, len);
+}
+
+static void tmd5_sha256_final(struct tmd5_sha256_ctx *c, u8 out[32])
+{
+	unsigned long long bits = c->bytes * 8;
+	size_t off = (size_t)(c->bytes & 63);
+	int i;
+
+	c->buf[off++] = 0x80;
+	if (off > 56) {
+		while (off < 64)
+			c->buf[off++] = 0;
+		tmd5_sha256_block(c, c->buf);
+		off = 0;
+	}
+	while (off < 56)
+		c->buf[off++] = 0;
+	put_unaligned_be64(bits, c->buf + 56);
+	tmd5_sha256_block(c, c->buf);
+	for (i = 0; i < 8; i++)
+		put_unaligned_be32(c->h[i], out + i * 4);
+}
+
+/* --- AES-128 block encrypt (FIPS-197) + CMAC (RFC 4493) -------------- */
+static const u8 tmd5_aes_sbox[256] = {
+	0x63, 0x7c, 0x77, 0x7b, 0xf2, 0x6b, 0x6f, 0xc5, 0x30, 0x01, 0x67, 0x2b,
+	0xfe, 0xd7, 0xab, 0x76, 0xca, 0x82, 0xc9, 0x7d, 0xfa, 0x59, 0x47, 0xf0,
+	0xad, 0xd4, 0xa2, 0xaf, 0x9c, 0xa4, 0x72, 0xc0, 0xb7, 0xfd, 0x93, 0x26,
+	0x36, 0x3f, 0xf7, 0xcc, 0x34, 0xa5, 0xe5, 0xf1, 0x71, 0xd8, 0x31, 0x15,
+	0x04, 0xc7, 0x23, 0xc3, 0x18, 0x96, 0x05, 0x9a, 0x07, 0x12, 0x80, 0xe2,
+	0xeb, 0x27, 0xb2, 0x75, 0x09, 0x83, 0x2c, 0x1a, 0x1b, 0x6e, 0x5a, 0xa0,
+	0x52, 0x3b, 0xd6, 0xb3, 0x29, 0xe3, 0x2f, 0x84, 0x53, 0xd1, 0x00, 0xed,
+	0x20, 0xfc, 0xb1, 0x5b, 0x6a, 0xcb, 0xbe, 0x39, 0x4a, 0x4c, 0x58, 0xcf,
+	0xd0, 0xef, 0xaa, 0xfb, 0x43, 0x4d, 0x33, 0x85, 0x45, 0xf9, 0x02, 0x7f,
+	0x50, 0x3c, 0x9f, 0xa8, 0x51, 0xa3, 0x40, 0x8f, 0x92, 0x9d, 0x38, 0xf5,
+	0xbc, 0xb6, 0xda, 0x21, 0x10, 0xff, 0xf3, 0xd2, 0xcd, 0x0c, 0x13, 0xec,
+	0x5f, 0x97, 0x44, 0x17, 0xc4, 0xa7, 0x7e, 0x3d, 0x64, 0x5d, 0x19, 0x73,
+	0x60, 0x81, 0x4f, 0xdc, 0x22, 0x2a, 0x90, 0x88, 0x46, 0xee, 0xb8, 0x14,
+	0xde, 0x5e, 0x0b, 0xdb, 0xe0, 0x32, 0x3a, 0x0a, 0x49, 0x06, 0x24, 0x5c,
+	0xc2, 0xd3, 0xac, 0x62, 0x91, 0x95, 0xe4, 0x79, 0xe7, 0xc8, 0x37, 0x6d,
+	0x8d, 0xd5, 0x4e, 0xa9, 0x6c, 0x56, 0xf4, 0xea, 0x65, 0x7a, 0xae, 0x08,
+	0xba, 0x78, 0x25, 0x2e, 0x1c, 0xa6, 0xb4, 0xc6, 0xe8, 0xdd, 0x74, 0x1f,
+	0x4b, 0xbd, 0x8b, 0x8a, 0x70, 0x3e, 0xb5, 0x66, 0x48, 0x03, 0xf6, 0x0e,
+	0x61, 0x35, 0x57, 0xb9, 0x86, 0xc1, 0x1d, 0x9e, 0xe1, 0xf8, 0x98, 0x11,
+	0x69, 0xd9, 0x8e, 0x94, 0x9b, 0x1e, 0x87, 0xe9, 0xce, 0x55, 0x28, 0xdf,
+	0x8c, 0xa1, 0x89, 0x0d, 0xbf, 0xe6, 0x42, 0x68, 0x41, 0x99, 0x2d, 0x0f,
+	0xb0, 0x54, 0xbb, 0x16,
+};
+
+struct tmd5_aes_ctx {
+	u8 rk[11][16];
+};
+
+static u8 tmd5_xtime(u8 x)
+{
+	return (u8)((x << 1) ^ ((x & 0x80) ? 0x1b : 0));
+}
+
+static void tmd5_aes128_setkey(struct tmd5_aes_ctx *ctx, const u8 key[16])
+{
+	u8 w[44][4];
+	unsigned int i;
+	int j;
+
+	memcpy(w, key, 16);
+	for (i = 4; i < 44; i++) {
+		u8 t[4];
+
+		memcpy(t, w[i - 1], 4);
+		if (!(i % 4)) {
+			u8 tmp = t[0];
+			u8 rcon = 1;
+
+			for (j = 1; j < (int)(i / 4); j++)
+				rcon = tmd5_xtime(rcon);
+			t[0] = tmd5_aes_sbox[t[1]] ^ rcon;
+			t[1] = tmd5_aes_sbox[t[2]];
+			t[2] = tmd5_aes_sbox[t[3]];
+			t[3] = tmd5_aes_sbox[tmp];
+		}
+		for (j = 0; j < 4; j++)
+			w[i][j] = w[i - 4][j] ^ t[j];
+	}
+	for (i = 0; i < 11; i++)
+		memcpy(ctx->rk[i], w[4 * i], 16);
+}
+
+static void tmd5_aes128_encrypt(const struct tmd5_aes_ctx *ctx,
+				const u8 in[16], u8 out[16])
+{
+	u8 s[16];
+	int round, i, r;
+
+	for (i = 0; i < 16; i++)
+		s[i] = in[i] ^ ctx->rk[0][i];
+	for (round = 1; round <= 10; round++) {
+		for (i = 0; i < 16; i++)
+			s[i] = tmd5_aes_sbox[s[i]];
+		/* ShiftRows: row r (r=1..3) rotates left by r in column-major state */
+		for (r = 1; r < 4; r++) {
+			u8 t[4];
+
+			for (i = 0; i < 4; i++)
+				t[i] = s[r + 4 * ((i + r) & 3)];
+			for (i = 0; i < 4; i++)
+				s[r + 4 * i] = t[i];
+		}
+		if (round < 10) {
+			for (i = 0; i < 4; i++) {
+				u8 *c = s + 4 * i;
+				u8 a0 = c[0], a1 = c[1], a2 = c[2], a3 = c[3];
+
+				c[0] = tmd5_xtime(a0 ^ a1) ^ a1 ^ a2 ^ a3;
+				c[1] = a0 ^ tmd5_xtime(a1 ^ a2) ^ a2 ^ a3;
+				c[2] = a0 ^ a1 ^ tmd5_xtime(a2 ^ a3) ^ a3;
+				c[3] = a0 ^ a1 ^ a2 ^ tmd5_xtime(a3 ^ a0);
+			}
+		}
+		for (i = 0; i < 16; i++)
+			s[i] ^= ctx->rk[round][i];
+	}
+	memcpy(out, s, 16);
+}
+
+struct tmd5_cmac_ctx {
+	struct tmd5_aes_ctx aes;
+	u8 k1[16], k2[16];
+	u8 x[16], buf[16];
+	unsigned int buflen;
+};
+
+static void tmd5_cmac_double(const u8 in[16], u8 out[16])
+{
+	u8 carry = in[0] & 0x80;
+	int i;
+
+	for (i = 0; i < 15; i++)
+		out[i] = (u8)((in[i] << 1) | (in[i + 1] >> 7));
+	out[15] = (u8)(in[15] << 1);
+	if (carry)
+		out[15] ^= 0x87;
+}
+
+static void tmd5_cmac_init(struct tmd5_cmac_ctx *c, const u8 key[16])
+{
+	u8 l[16];
+
+	memset(c, 0, sizeof(*c));
+	tmd5_aes128_setkey(&c->aes, key);
+	memset(l, 0, 16);
+	tmd5_aes128_encrypt(&c->aes, l, l);
+	tmd5_cmac_double(l, c->k1);
+	tmd5_cmac_double(c->k1, c->k2);
+}
+
+static void tmd5_cmac_update(struct tmd5_cmac_ctx *c, const u8 *data, size_t len)
+{
+	while (len) {
+		unsigned int n;
+		int i;
+
+		/* Keep the final (partial or complete) block buffered so
+		 * cmac_final() can pick K1 vs K2 per RFC 4493. */
+		if (c->buflen == 16) {
+			for (i = 0; i < 16; i++)
+				c->x[i] ^= c->buf[i];
+			tmd5_aes128_encrypt(&c->aes, c->x, c->x);
+			c->buflen = 0;
+		}
+		n = min_t(size_t, 16 - c->buflen, len);
+		memcpy(c->buf + c->buflen, data, n);
+		c->buflen += n;
+		data += n;
+		len -= n;
+	}
+}
+
+static void tmd5_cmac_final(struct tmd5_cmac_ctx *c, u8 out[16])
+{
+	const u8 *k = c->buflen == 16 ? c->k1 : c->k2;
+	int i;
+
+	if (c->buflen < 16)
+		c->buf[c->buflen++] = 0x80;
+	while (c->buflen < 16)
+		c->buf[c->buflen++] = 0;
+	for (i = 0; i < 16; i++)
+		c->x[i] ^= c->buf[i] ^ k[i];
+	tmd5_aes128_encrypt(&c->aes, c->x, out);
+}
+
+/* --- Generic MAC context: HMAC-SHA1 / HMAC-SHA256 / AES-128-CMAC ------ */
+struct tmd5_mac_ctx {
+	u8 algo;
+	u8 tkey[TMD5_AO_DIGEST_MAX];
+	union {
+		struct {
+			u8 ipad[64], opad[64];
+			struct tmd5_sha1_ctx sha1;
+		} h1;
+		struct {
+			u8 ipad[64], opad[64];
+			struct tmd5_sha256_ctx sha256;
+		} h256;
+		struct tmd5_cmac_ctx cmac;
+	} u;
+};
+
+static void tmd5_mac_init(struct tmd5_mac_ctx *c, u8 algo, const u8 *tkey)
+{
+	unsigned int dsize = tmd5_ao_digest_size(algo);
+	unsigned int i;
+
+	c->algo = algo;
+	memset(c->tkey, 0, sizeof(c->tkey));
+	if (dsize)
+		memcpy(c->tkey, tkey, dsize);
+	if (algo == TMD5_AO_ALGO_HMAC_SHA1) {
+		for (i = 0; i < 64; i++) {
+			u8 b = i < dsize ? c->tkey[i] : 0;
+
+			c->u.h1.ipad[i] = b ^ 0x36;
+			c->u.h1.opad[i] = b ^ 0x5c;
+		}
+		tmd5_sha1_init(&c->u.h1.sha1);
+		tmd5_sha1_update(&c->u.h1.sha1, c->u.h1.ipad, 64);
+	} else if (algo == TMD5_AO_ALGO_HMAC_SHA256) {
+		for (i = 0; i < 64; i++) {
+			u8 b = i < dsize ? c->tkey[i] : 0;
+
+			c->u.h256.ipad[i] = b ^ 0x36;
+			c->u.h256.opad[i] = b ^ 0x5c;
+		}
+		tmd5_sha256_init(&c->u.h256.sha256);
+		tmd5_sha256_update(&c->u.h256.sha256, c->u.h256.ipad, 64);
+	} else if (algo == TMD5_AO_ALGO_CMAC_AES128) {
+		tmd5_cmac_init(&c->u.cmac, c->tkey);
+	}
+}
+
+static void tmd5_mac_update(struct tmd5_mac_ctx *c, const u8 *data, size_t len)
+{
+	if (c->algo == TMD5_AO_ALGO_HMAC_SHA1)
+		tmd5_sha1_update(&c->u.h1.sha1, data, len);
+	else if (c->algo == TMD5_AO_ALGO_HMAC_SHA256)
+		tmd5_sha256_update(&c->u.h256.sha256, data, len);
+	else if (c->algo == TMD5_AO_ALGO_CMAC_AES128)
+		tmd5_cmac_update(&c->u.cmac, data, len);
+}
+
+static void tmd5_mac_final(struct tmd5_mac_ctx *c, u8 out[TMD5_AO_DIGEST_MAX])
+{
+	u8 inner[TMD5_AO_DIGEST_MAX];
+
+	if (c->algo == TMD5_AO_ALGO_HMAC_SHA1) {
+		tmd5_sha1_final(&c->u.h1.sha1, inner);
+		tmd5_sha1_init(&c->u.h1.sha1);
+		tmd5_sha1_update(&c->u.h1.sha1, c->u.h1.opad, 64);
+		tmd5_sha1_update(&c->u.h1.sha1, inner, 20);
+		tmd5_sha1_final(&c->u.h1.sha1, out);
+	} else if (c->algo == TMD5_AO_ALGO_HMAC_SHA256) {
+		tmd5_sha256_final(&c->u.h256.sha256, inner);
+		tmd5_sha256_init(&c->u.h256.sha256);
+		tmd5_sha256_update(&c->u.h256.sha256, c->u.h256.opad, 64);
+		tmd5_sha256_update(&c->u.h256.sha256, inner, 32);
+		tmd5_sha256_final(&c->u.h256.sha256, out);
+	} else if (c->algo == TMD5_AO_ALGO_CMAC_AES128) {
+		tmd5_cmac_final(&c->u.cmac, out);
+	}
+}
+
+/* ---------------------------------------------------------------------- */
 /* Key record shared by the hashing helpers and the key table             */
 /* ---------------------------------------------------------------------- */
 
@@ -308,15 +790,26 @@ static void tmd5_final(struct tmd5_ctx *ctx, u8 out[TMD5_DIGEST_SIZE])
 
 struct tmd5_key {
 	u8 used;
+	u8 family;		/* AF_INET or AF_INET6 */
+	u8 ao;			/* 1 = TCP-AO key (RFC 5925), 0 = MD5 */
 	u8 laddr_set;
 	u8 lport_set;
-	u8 prefixlen;
+	u8 prefixlen;		/* IPv4 peer prefix, 0..32 */
+	u8 prefixlen6;		/* IPv6 peer prefix, 0..128 */
+	u8 algo;		/* 1=HMAC-SHA1, 2=HMAC-SHA256, 3=AES-128-CMAC */
+	u8 maclen;		/* AO MAC length, 1..digest_size */
+	u8 sndid;		/* AO send keyid */
+	u8 rcvid;		/* AO receive keyid */
+	u8 keyflags;		/* TMD5_AO_KEYF_* */
+	u8 keylen;
 	__be32 laddr;
 	__be32 raddr;
 	__be32 mask;
+	struct in6_addr laddr6;
+	struct in6_addr raddr6;
+	struct in6_addr mask6;
 	u16 lport;		/* host order */
-	u8 keylen;
-	u8 key[TCP_MD5SIG_MAXKEYLEN];
+	u8 key[TMD5_AO_MAXKEYLEN];
 };
 
 /* ---------------------------------------------------------------------- */
@@ -329,6 +822,14 @@ struct tmd5_pseudohdr {
 	u8 pad;
 	u8 protocol;
 	__be16 len;
+} __packed;
+
+struct tmd5_pseudohdr6 {
+	struct in6_addr saddr;
+	struct in6_addr daddr;
+	__be32 len;
+	u8 zero[3];
+	u8 nexthdr;
 } __packed;
 
 /* 7.4 tcp_v4_md5_hash_headers(ctx, daddr, saddr, th, nbytes). */
@@ -350,6 +851,27 @@ static void tmd5_hash_headers(struct tmd5_ctx *ctx, __be32 daddr, __be32 saddr,
 	tmd5_update(ctx, (const u8 *)&h, sizeof(h.ip) + sizeof(h.tcp));
 }
 
+/* RFC 2460 IPv6 pseudo-header + TCP header with check=0 (MD5). */
+static void tmd5_hash_headers6(struct tmd5_ctx *ctx,
+			       const struct in6_addr *daddr,
+			       const struct in6_addr *saddr,
+			       const struct tcphdr *th, int nbytes)
+{
+	struct {
+		struct tmd5_pseudohdr6 ip;
+		struct tcphdr tcp;
+	} h;
+
+	h.ip.saddr = *saddr;
+	h.ip.daddr = *daddr;
+	h.ip.len = cpu_to_be32((u32)nbytes);
+	memset(h.ip.zero, 0, sizeof(h.ip.zero));
+	h.ip.nexthdr = IPPROTO_TCP;
+	h.tcp = *th;
+	h.tcp.check = 0;
+	tmd5_update(ctx, (const u8 *)&h, sizeof(h.ip) + sizeof(h.tcp));
+}
+
 /* 7.4 tcp_md5_hash_key(ctx, key): the key bytes only (no keylen prefix). */
 static void tmd5_hash_key(struct tmd5_ctx *ctx, const struct tmd5_key *key)
 {
@@ -358,8 +880,8 @@ static void tmd5_hash_key(struct tmd5_ctx *ctx, const struct tmd5_key *key)
 	tmd5_update(ctx, key->key, keylen);
 }
 
-/* 7.4 tcp_md5_hash_skb_data(ctx, skb, header_len) for the byte range
- * [offset, offset + len) of the skb (linear + frags + frag_list). */
+/* 7.4 tcp_md5_hash_skb_data(): hash [offset, offset+len) over linear data,
+ * page frags and frag_list via skb_copy_bits(). */
 static int tmd5_hash_payload(struct tmd5_ctx *ctx, const struct sk_buff *skb,
 			     unsigned int offset, unsigned int len)
 {
@@ -377,6 +899,24 @@ static int tmd5_hash_payload(struct tmd5_ctx *ctx, const struct sk_buff *skb,
 	return 0;
 }
 
+static int tmd5_mac_payload(struct tmd5_mac_ctx *ctx,
+			    const struct sk_buff *skb,
+			    unsigned int offset, unsigned int len)
+{
+	u8 tmp[160];
+	unsigned int done = 0;
+
+	while (done < len) {
+		unsigned int n = min_t(unsigned int, len - done, sizeof(tmp));
+
+		if (skb_copy_bits(skb, (int)(offset + done), tmp, (int)n))
+			return -EFAULT;
+		tmd5_mac_update(ctx, tmp, n);
+		done += n;
+	}
+	return 0;
+}
+
 /* 7.4 tcp_v4_md5_hash_hdr(): reply header only (no payload). */
 static void tmd5_hash_hdr(u8 out[TMD5_DIGEST_SIZE], const struct tmd5_key *key,
 			  __be32 daddr, __be32 saddr, const struct tcphdr *th)
@@ -389,42 +929,90 @@ static void tmd5_hash_hdr(u8 out[TMD5_DIGEST_SIZE], const struct tmd5_key *key,
 	tmd5_final(&ctx, out);
 }
 
-/* 7.4 tcp_do_parse_auth_options() MD5 part. Returns 0 and sets *md5_hash to
- * the 16-byte digest location inside the header (or NULL), -EINVAL on a
- * malformed option, -EEXIST on a duplicated MD5 option. */
-static int tmd5_parse_options(const struct tcphdr *th, const u8 **md5_hash)
+static int tmd5_memneq(const u8 *a, const u8 *b, size_t len);
+
+/* Verify a 16-byte MD5 digest over a received IPv4 segment. */
+static int tmd5_md5_verify_skb(const u8 *hash, const struct tmd5_key *key,
+			       __be32 daddr, __be32 saddr,
+			       const struct sk_buff *skb, const struct tcphdr *th)
+{
+	u8 newhash[TMD5_DIGEST_SIZE];
+	unsigned int hlen = th->doff << 2;
+	unsigned int off = (unsigned int)((const u8 *)th - skb->data);
+	unsigned int tcp_len = skb->len - off;
+	struct tmd5_ctx ctx;
+
+	if (th->doff < 5 || hlen > tcp_len)
+		return -EINVAL;
+	tmd5_init(&ctx);
+	tmd5_hash_headers(&ctx, daddr, saddr, th, (int)tcp_len);
+	if (tcp_len > hlen &&
+	    tmd5_hash_payload(&ctx, skb, off + hlen, tcp_len - hlen))
+		return -EFAULT;
+	tmd5_hash_key(&ctx, key);
+	tmd5_final(&ctx, newhash);
+	return tmd5_memneq(hash, newhash, TMD5_DIGEST_SIZE) ? -EINVAL : 0;
+}
+
+static void tmd5_hash_hdr6(u8 out[TMD5_DIGEST_SIZE], const struct tmd5_key *key,
+			   const struct in6_addr *daddr,
+			   const struct in6_addr *saddr, const struct tcphdr *th)
+{
+	struct tmd5_ctx ctx;
+
+	tmd5_init(&ctx);
+	tmd5_hash_headers6(&ctx, daddr, saddr, th, th->doff << 2);
+	tmd5_hash_key(&ctx, key);
+	tmd5_final(&ctx, out);
+}
+
+/* 7.4 tcp_do_parse_auth_options(): MD5 (kind 19, len 18) and AO (kind 29,
+ * len 4+maclen). Returns -EINVAL on a malformed header, -EEXIST on
+ * duplicate auth options, 0 otherwise. */
+static int tmd5_parse_auth_options(const struct tcphdr *th,
+				   const u8 **md5_hash,
+				   const struct tmd5_ao_hdr **aoh)
 {
 	int length = (th->doff << 2) - (int)sizeof(*th);
 	const u8 *ptr = (const u8 *)(th + 1);
-	unsigned int minlen = TCPOLEN_MD5SIG;
 
 	*md5_hash = NULL;
-	while (length >= (int)minlen) {
+	*aoh = NULL;
+	while (length > 0) {
 		int opcode = *ptr++;
 		int opsize;
 
-		switch (opcode) {
-		case TCPOPT_EOL:
+		if (opcode == TCPOPT_EOL)
 			return 0;
-		case TCPOPT_NOP:
+		if (opcode == TCPOPT_NOP) {
 			length--;
 			continue;
-		default:
-			opsize = *ptr++;
-			if (opsize < 2 || opsize > length)
+		}
+		if (length < 1)
+			return -EINVAL;
+		opsize = *ptr++;
+		if (opsize < 2 || opsize > length)
+			return -EINVAL;
+		if (opcode == TCPOPT_MD5SIG) {
+			if (opsize != TCPOLEN_MD5SIG || *md5_hash || *aoh)
 				return -EINVAL;
-			if (opcode == TCPOPT_MD5SIG) {
-				if (opsize != TCPOLEN_MD5SIG)
-					return -EINVAL;
-				if (*md5_hash)
-					return -EEXIST;
-				*md5_hash = ptr;
-			}
+			*md5_hash = ptr;
+		} else if (opcode == TMD5_OPT_AO) {
+			if (opsize < 5 || *md5_hash || *aoh)
+				return -EINVAL;
+			*aoh = (const struct tmd5_ao_hdr *)(ptr - 2);
 		}
 		ptr += opsize - 2;
 		length -= opsize;
 	}
 	return 0;
+}
+
+static int tmd5_parse_options(const struct tcphdr *th, const u8 **md5_hash)
+{
+	const struct tmd5_ao_hdr *aoh = NULL;
+
+	return tmd5_parse_auth_options(th, md5_hash, &aoh);
 }
 
 static int tmd5_memneq(const u8 *a, const u8 *b, size_t len)
@@ -438,15 +1026,199 @@ static int tmd5_memneq(const u8 *a, const u8 *b, size_t len)
 }
 
 /* ---------------------------------------------------------------------- */
-/* Key table                                                              */
+/* TCP-AO KDF (RFC 5926) + hash (7.4 tcp_ao.c)                            */
+/* ---------------------------------------------------------------------- */
+
+static void tmd5_ao_kdf(const struct tmd5_key *key, u8 *tkey, int family,
+			const void *saddr, const void *daddr,
+			__be16 sport, __be16 dport, __be32 sisn, __be32 disn)
+{
+	u8 input[1 + 6 + sizeof(struct in6_addr) * 2 + 4 + 8 + 2];
+	unsigned int off = 0, dsize = tmd5_ao_digest_size(key->algo);
+	struct tmd5_mac_ctx mc;
+
+	memset(input, 0, sizeof(input));
+	input[off++] = 1;			/* counter */
+	memcpy(input + off, "TCP-AO", 6);	/* label */
+	off += 6;
+	if (family == AF_INET6) {
+		memcpy(input + off, saddr, 16);
+		off += 16;
+		memcpy(input + off, daddr, 16);
+		off += 16;
+	} else {
+		memcpy(input + off, saddr, 4);
+		off += 4;
+		memcpy(input + off, daddr, 4);
+		off += 4;
+	}
+	put_unaligned(sport, (__be16 *)(input + off)); off += 2;
+	put_unaligned(dport, (__be16 *)(input + off)); off += 2;
+	put_unaligned(sisn, (__be32 *)(input + off)); off += 4;
+	put_unaligned(disn, (__be32 *)(input + off)); off += 4;
+	put_unaligned(cpu_to_be16((u16)(dsize * 8)), (__be16 *)(input + off));
+	off += 2;
+
+	tmd5_mac_init(&mc, key->algo, key->key);
+	tmd5_mac_update(&mc, input, off);
+	tmd5_mac_final(&mc, tkey);
+	tmd5_wipe(&mc, sizeof(mc));
+}
+
+static u32 tmd5_ao_compute_sne(u32 sne, u32 next_seq, u32 seq)
+{
+	if (before(seq, next_seq)) {
+		if (seq > next_seq)
+			sne--;
+	} else {
+		if (seq < next_seq)
+			sne++;
+	}
+	return sne;
+}
+
+static void tmd5_ao_hash_pseudoheader(struct tmd5_mac_ctx *mc, int family,
+				      const void *saddr, const void *daddr,
+				      int nbytes)
+{
+	if (family == AF_INET6) {
+		struct tmd5_pseudohdr6 ph;
+
+		memset(&ph, 0, sizeof(ph));
+		ph.saddr = *(const struct in6_addr *)saddr;
+		ph.daddr = *(const struct in6_addr *)daddr;
+		ph.len = cpu_to_be32((u32)nbytes);
+		ph.nexthdr = IPPROTO_TCP;
+		tmd5_mac_update(mc, (const u8 *)&ph, sizeof(ph));
+	} else {
+		struct tmd5_pseudohdr ph;
+
+		ph.saddr = *(const __be32 *)saddr;
+		ph.daddr = *(const __be32 *)daddr;
+		ph.pad = 0;
+		ph.protocol = IPPROTO_TCP;
+		ph.len = cpu_to_be16((u16)nbytes);
+		tmd5_mac_update(mc, (const u8 *)&ph, sizeof(ph));
+	}
+}
+
+static void tmd5_ao_hash_header(struct tmd5_mac_ctx *mc,
+				const struct tcphdr *th,
+				bool exclude_options, int hash_offset, int hash_len)
+{
+	u8 hdr[60];
+	int len;
+
+	if (exclude_options) {
+		len = sizeof(*th) + sizeof(struct tmd5_ao_hdr) + hash_len;
+		memcpy(hdr, th, sizeof(*th));
+		memcpy(hdr + sizeof(*th),
+		       (const u8 *)th + hash_offset - sizeof(struct tmd5_ao_hdr),
+		       sizeof(struct tmd5_ao_hdr));
+		memset(hdr + sizeof(*th) + sizeof(struct tmd5_ao_hdr), 0, hash_len);
+		((struct tcphdr *)hdr)->check = 0;
+	} else {
+		len = th->doff << 2;
+		memcpy(hdr, th, len);
+		((struct tcphdr *)hdr)->check = 0;
+		memset(hdr + hash_offset, 0, hash_len);
+	}
+	tmd5_mac_update(mc, hdr, len);
+}
+
+static int tmd5_ao_hash_skb(u8 *out, const struct tmd5_key *key,
+			    const u8 *tkey, int family,
+			    const void *saddr, const void *daddr,
+			    const struct sk_buff *skb, const struct tcphdr *th,
+			    unsigned int thoff, int hash_offset, int tcp_len,
+			    u32 sne)
+{
+	u8 hash_buf[TMD5_AO_DIGEST_MAX];
+	unsigned int hlen = th->doff << 2;
+	unsigned int off = thoff;
+	struct tmd5_mac_ctx mc;
+	__be32 sne_be = htonl(sne);
+	int maclen = key->maclen;
+
+	if (th->doff < 5 || off + hlen > skb->len)
+		return -EINVAL;
+	tmd5_mac_init(&mc, key->algo, tkey);
+	tmd5_mac_update(&mc, (const u8 *)&sne_be, 4);
+	tmd5_ao_hash_pseudoheader(&mc, family, saddr, daddr, tcp_len);
+	tmd5_ao_hash_header(&mc, th,
+			    !!(key->keyflags & TMD5_AO_KEYF_EXCLUDE_OPT),
+			    hash_offset, maclen);
+	if (tcp_len > (int)hlen &&
+	    tmd5_mac_payload(&mc, skb, off + hlen, (unsigned int)tcp_len - hlen)) {
+		tmd5_wipe(&mc, sizeof(mc));
+		return -EFAULT;
+	}
+	tmd5_mac_final(&mc, hash_buf);
+	memcpy(out, hash_buf, maclen);
+	tmd5_wipe(&mc, sizeof(mc));
+	return 0;
+}
+
+static void tmd5_ao_hash_hdr(u8 *out, const struct tmd5_key *key,
+			     const u8 *tkey, int family,
+			     const void *saddr, const void *daddr,
+			     const struct tcphdr *th, int hash_offset, u32 sne)
+{
+	u8 hash_buf[TMD5_AO_DIGEST_MAX];
+	struct tmd5_mac_ctx mc;
+	__be32 sne_be = htonl(sne);
+
+	tmd5_mac_init(&mc, key->algo, tkey);
+	tmd5_mac_update(&mc, (const u8 *)&sne_be, 4);
+	tmd5_ao_hash_pseudoheader(&mc, family, saddr, daddr, th->doff << 2);
+	tmd5_ao_hash_header(&mc, th,
+			    !!(key->keyflags & TMD5_AO_KEYF_EXCLUDE_OPT),
+			    hash_offset, key->maclen);
+	tmd5_mac_final(&mc, hash_buf);
+	memcpy(out, hash_buf, key->maclen);
+	tmd5_wipe(&mc, sizeof(mc));
+}
+
+/* ---------------------------------------------------------------------- */
+/* Key table: IPv4/IPv6 x MD5/AO                                          */
 /* ---------------------------------------------------------------------- */
 
 static struct tmd5_key tmd5_keys[TMD5_MAX_KEYS];
 static DEFINE_SPINLOCK(tmd5_key_lock);
 
-/* Best-match lookup by (local addr, local port host order, peer addr). */
+static void tmd5_prefix_mask6(u8 plen, struct in6_addr *mask)
+{
+	u32 w[4] = { 0 };
+	int i;
+
+	for (i = 0; i < 4; i++) {
+		int bits = (int)plen - i * 32;
+
+		if (bits <= 0)
+			break;
+		w[i] = bits >= 32 ? 0xFFFFFFFFU : htonl(0xFFFFFFFFU << (32 - bits));
+	}
+	memcpy(mask, w, sizeof(*mask));
+}
+
+static bool tmd5_prefix6_match(const struct in6_addr *a,
+			       const struct in6_addr *b,
+			       const struct in6_addr *mask)
+{
+	int i;
+
+	for (i = 0; i < 4; i++) {
+		if ((a->s6_addr32[i] & mask->s6_addr32[i]) !=
+		    (b->s6_addr32[i] & mask->s6_addr32[i]))
+			return false;
+	}
+	return true;
+}
+
+/* Best-match lookup. keyid < 0 ignores the AO key id; otherwise it matches
+ * key->sndid (TX) or key->rcvid (RX). */
 static int tmd5_key_lookup(__be32 laddr, u16 lport, __be32 raddr,
-			   struct tmd5_key *out)
+			   int ao, int keyid, bool rx, struct tmd5_key *out)
 {
 	unsigned long flags;
 	int i, best = -1, best_score = -1;
@@ -456,7 +1228,10 @@ static int tmd5_key_lookup(__be32 laddr, u16 lport, __be32 raddr,
 		struct tmd5_key *k = &tmd5_keys[i];
 		int score;
 
-		if (!k->used)
+		if (!k->used || k->family != AF_INET || k->ao != ao)
+			continue;
+		if (ao && keyid >= 0 &&
+		    (rx ? k->rcvid : k->sndid) != (u8)keyid)
 			continue;
 		if (k->laddr_set && k->laddr != laddr)
 			continue;
@@ -477,23 +1252,177 @@ static int tmd5_key_lookup(__be32 laddr, u16 lport, __be32 raddr,
 	return best >= 0;
 }
 
-static int tmd5_key_for_sk(const struct sock *sk, struct tmd5_key *out)
+static int tmd5_key_lookup6(const struct in6_addr *laddr6, u16 lport,
+			    const struct in6_addr *raddr6,
+			    int ao, int keyid, bool rx, struct tmd5_key *out)
 {
-	const struct inet_sock *inet;
+	unsigned long flags;
+	int i, best = -1, best_score = -1;
 
-	if (!sk || sk->sk_family != AF_INET)
-		return 0;
-	inet = inet_sk(sk);
-	return tmd5_key_lookup(inet->inet_saddr, ntohs(inet->inet_sport),
-			       inet->inet_daddr, out);
+	spin_lock_irqsave(&tmd5_key_lock, flags);
+	for (i = 0; i < TMD5_MAX_KEYS; i++) {
+		struct tmd5_key *k = &tmd5_keys[i];
+		int score;
+
+		if (!k->used || k->family != AF_INET6 || k->ao != ao)
+			continue;
+		if (ao && keyid >= 0 &&
+		    (rx ? k->rcvid : k->sndid) != (u8)keyid)
+			continue;
+		if (k->laddr_set &&
+		    memcmp(&k->laddr6, laddr6, sizeof(*laddr6)))
+			continue;
+		if (k->lport_set && k->lport != lport)
+			continue;
+		if (!tmd5_prefix6_match(raddr6, &k->raddr6, &k->mask6))
+			continue;
+		score = (k->laddr_set ? 4 : 0) + (k->lport_set ? 2 : 0) +
+			(int)k->prefixlen6;
+		if (score > best_score) {
+			best_score = score;
+			best = i;
+		}
+	}
+	if (best >= 0 && out)
+		*out = tmd5_keys[best];
+	spin_unlock_irqrestore(&tmd5_key_lock, flags);
+	return best >= 0;
 }
 
-static int tmd5_key_for_rsk(const struct request_sock *req, struct tmd5_key *out)
+static int tmd5_key_for_sk(const struct sock *sk, int ao, struct tmd5_key *out)
+{
+	const struct inet_sock *inet;
+	const struct ipv6_pinfo *np;
+
+	if (!sk)
+		return 0;
+	inet = inet_sk(sk);
+	if (sk->sk_family == AF_INET6) {
+		np = inet6_sk(sk);
+		if (!np)
+			return 0;
+		return tmd5_key_lookup6(&np->saddr, ntohs(inet->inet_sport),
+					&sk->sk_v6_daddr, ao, -1, false, out);
+	}
+	if (sk->sk_family == AF_INET)
+		return tmd5_key_lookup(inet->inet_saddr, ntohs(inet->inet_sport),
+				       inet->inet_daddr, ao, -1, false, out);
+	return 0;
+}
+
+static int tmd5_key_for_rsk(const struct request_sock *req, int ao,
+			    struct tmd5_key *out)
 {
 	const struct inet_request_sock *ireq = inet_rsk(req);
 
+	if (ireq->ireq_family == AF_INET6)
+		return tmd5_key_lookup6(&ireq->ir_v6_loc_addr, ireq->ir_num,
+					&ireq->ir_v6_rmt_addr, ao, -1, false, out);
 	return tmd5_key_lookup(ireq->ir_loc_addr, ireq->ir_num,
-			       ireq->ir_rmt_addr, out);
+			       ireq->ir_rmt_addr, ao, -1, false, out);
+}
+
+/* AO handshake ISN state: 5.10 tcp_sock has no rcv_isn/snt_isn/ao_info, so
+ * the observed ISNs of each keyed connection are cached by 4/6-tuple. */
+#define TMD5_MAX_AO_CONNS	64
+struct tmd5_ao_conn {
+	u8 used, family;
+	u16 lport, rport;
+	__be32 lisn, risn;
+	u32 snd_sne, rcv_sne;
+	u32 snd_basis, rcv_basis;
+	__be32 laddr, raddr;
+	struct in6_addr laddr6, raddr6;
+};
+
+static struct tmd5_ao_conn tmd5_ao_conns[TMD5_MAX_AO_CONNS];
+static DEFINE_SPINLOCK(tmd5_ao_conn_lock);
+
+static bool tmd5_ao_conn_match(const struct tmd5_ao_conn *c, int family,
+			       const void *laddr, u16 lport,
+			       const void *raddr, u16 rport)
+{
+	if (!c->used || c->family != family ||
+	    c->lport != lport || c->rport != rport)
+		return false;
+	if (family == AF_INET6)
+		return !memcmp(&c->laddr6, laddr, 16) &&
+		       !memcmp(&c->raddr6, raddr, 16);
+	return c->laddr == *(const __be32 *)laddr &&
+	       c->raddr == *(const __be32 *)raddr;
+}
+
+static void tmd5_ao_conn_set(int family, const void *laddr, u16 lport,
+			     const void *raddr, u16 rport,
+			     __be32 lisn, __be32 risn, u32 snd_sne, u32 rcv_sne)
+{
+	unsigned long flags;
+	int i, free_slot = -1;
+
+	spin_lock_irqsave(&tmd5_ao_conn_lock, flags);
+	for (i = 0; i < TMD5_MAX_AO_CONNS; i++) {
+		struct tmd5_ao_conn *c = &tmd5_ao_conns[i];
+
+		if (!tmd5_ao_conn_match(c, family, laddr, lport, raddr, rport)) {
+			if (!c->used && free_slot < 0)
+				free_slot = i;
+			continue;
+		}
+		if (lisn)
+			c->lisn = lisn;
+		if (risn)
+			c->risn = risn;
+		c->snd_sne = snd_sne;
+		c->rcv_sne = rcv_sne;
+		spin_unlock_irqrestore(&tmd5_ao_conn_lock, flags);
+		return;
+	}
+	if (free_slot >= 0) {
+		struct tmd5_ao_conn *c = &tmd5_ao_conns[free_slot];
+
+		memset(c, 0, sizeof(*c));
+		c->used = 1;
+		c->family = family;
+		c->lport = lport;
+		c->rport = rport;
+		c->lisn = lisn;
+		c->risn = risn;
+		c->snd_sne = snd_sne;
+		c->rcv_sne = rcv_sne;
+		if (family == AF_INET6) {
+			c->laddr6 = *(const struct in6_addr *)laddr;
+			c->raddr6 = *(const struct in6_addr *)raddr;
+		} else {
+			c->laddr = *(const __be32 *)laddr;
+			c->raddr = *(const __be32 *)raddr;
+		}
+	}
+	spin_unlock_irqrestore(&tmd5_ao_conn_lock, flags);
+}
+
+static bool tmd5_ao_conn_get(int family, const void *laddr, u16 lport,
+			     const void *raddr, u16 rport,
+			     __be32 *lisn, __be32 *risn,
+			     u32 *snd_sne, u32 *rcv_sne)
+{
+	unsigned long flags;
+	int i;
+
+	spin_lock_irqsave(&tmd5_ao_conn_lock, flags);
+	for (i = 0; i < TMD5_MAX_AO_CONNS; i++) {
+		struct tmd5_ao_conn *c = &tmd5_ao_conns[i];
+
+		if (!tmd5_ao_conn_match(c, family, laddr, lport, raddr, rport))
+			continue;
+		*lisn = c->lisn;
+		*risn = c->risn;
+		*snd_sne = c->snd_sne;
+		*rcv_sne = c->rcv_sne;
+		spin_unlock_irqrestore(&tmd5_ao_conn_lock, flags);
+		return true;
+	}
+	spin_unlock_irqrestore(&tmd5_ao_conn_lock, flags);
+	return false;
 }
 
 /* ---------------------------------------------------------------------- */
@@ -505,6 +1434,7 @@ static atomic_long_t c_rx_ok, c_rx_bad, c_rx_missing, c_rx_unexpected;
 static atomic_long_t c_rx_badhdr, c_rst_signed, c_ack_signed;
 static atomic_long_t c_bpf_delegated, c_bpf_conflict;
 static atomic_long_t c_digest_lookup_miss;
+static atomic_long_t c_ao_ok, c_ao_bad, c_ao_missing, c_v6_signed;
 
 enum tmd5_hooks {
 	TMD5_H_EST = 0,
@@ -515,6 +1445,9 @@ enum tmd5_hooks {
 	TMD5_H_SEND_SYNACK,
 	TMD5_H_SEND_RESET,
 	TMD5_H_SEND_ACK,
+	TMD5_H_V6_SEND_CHECK,
+	TMD5_H_V6_SEND_SYNACK,
+	TMD5_H_V6_SEND_RESET,
 	TMD5_H_COUNT
 };
 
@@ -532,7 +1465,7 @@ static struct tmd5_hook hooks[TMD5_H_COUNT];
 static int tmd5_active;
 static int allow_patch;
 module_param(allow_patch, int, 0644);
-MODULE_PARM_DESC(allow_patch, "1 = allow 'enable' to patch the 8 TCP entry points (default 0, inert module)");
+MODULE_PARM_DESC(allow_patch, "1 = allow 'enable' to patch the 11 TCP entry points (default 0, inert module)");
 static int allow_smp;
 module_param(allow_smp, int, 0644);
 MODULE_PARM_DESC(allow_smp, "1 = allow text patch on SMP (patch path uses stop_machine; default 0 refuses)");
@@ -762,79 +1695,148 @@ static int tmd5_hook_unpatch(struct tmd5_hook *h)
 }
 
 /* ---------------------------------------------------------------------- */
-/* TX digest: compute + write the 16-byte MD5 over an already built       */
-/* outgoing skb whose TCP header carries the 16-byte reserved digest field. */
+
+/* ---------------------------------------------------------------------- */
+/* TX digest: compute + write MD5/AO MAC into an already built skb        */
 /* ---------------------------------------------------------------------- */
 
-static int tmd5_hash_skb_sa(u8 out[TMD5_DIGEST_SIZE], const struct tmd5_key *key,
-			    __be32 saddr, __be32 daddr, const struct sk_buff *skb)
+static int tmd5_sign_skb(u8 *loc, const struct tmd5_key *key, const u8 *tkey,
+			 int family, const void *saddr, const void *daddr,
+			 const struct sk_buff *skb, const struct tcphdr *th,
+			 int hash_offset, int tcp_len, u32 sne)
 {
-	const struct tcphdr *th = tcp_hdr(skb);
-	unsigned int hlen = th->doff << 2;
-	unsigned int off = (unsigned int)((const u8 *)th - skb->data);
-	struct tmd5_ctx ctx;
+	if (!key->ao) {
+		u8 digest[TMD5_DIGEST_SIZE];
+		unsigned int hlen = th->doff << 2;
+		unsigned int off = (unsigned int)((const u8 *)th - skb->data);
+		struct tmd5_ctx ctx;
 
-	if (th->doff < 5 || off + hlen > skb->len)
-		return -EINVAL;
-	tmd5_init(&ctx);
-	tmd5_hash_headers(&ctx, daddr, saddr, th, skb->len);
-	if (tmd5_hash_payload(&ctx, skb, off + hlen, skb->len - off - hlen))
-		return -EFAULT;
-	tmd5_hash_key(&ctx, key);
-	tmd5_final(&ctx, out);
-	return 0;
+		if (th->doff < 5 || off + hlen > skb->len)
+			return -EINVAL;
+		tmd5_init(&ctx);
+		if (family == AF_INET6)
+			tmd5_hash_headers6(&ctx, daddr, saddr, th, tcp_len);
+		else
+			tmd5_hash_headers(&ctx, *(const __be32 *)daddr,
+					  *(const __be32 *)saddr, th, tcp_len);
+		if (tcp_len > (int)hlen &&
+		    tmd5_hash_payload(&ctx, skb, off + hlen,
+				      (unsigned int)tcp_len - hlen))
+			return -EFAULT;
+		tmd5_hash_key(&ctx, key);
+		tmd5_final(&ctx, digest);
+		memcpy(loc, digest, TMD5_DIGEST_SIZE);
+		return 0;
+	}
+	return tmd5_ao_hash_skb(loc, key, tkey, family, saddr, daddr,
+				skb, th, (unsigned int)((const u8 *)th - skb->data),
+				hash_offset, tcp_len, sne);
 }
 
-/* Incoming segment (skb->data points at the TCP header, ip_hdr(skb) valid). */
-static int tmd5_hash_skb_rx(u8 out[TMD5_DIGEST_SIZE], const struct tmd5_key *key,
-			    const struct sk_buff *skb)
-{
-	const struct tcphdr *th = tcp_hdr(skb);
-	const struct iphdr *iph = ip_hdr(skb);
-	unsigned int hlen = th->doff << 2;
-	unsigned int off = (unsigned int)((const u8 *)th - skb->data);
-	unsigned int tcp_len = skb->len - off;
-	struct tmd5_ctx ctx;
-
-	if (th->doff < 5 || hlen > tcp_len)
-		return -EINVAL;
-	tmd5_init(&ctx);
-	tmd5_hash_headers(&ctx, iph->daddr, iph->saddr, th, tcp_len);
-	if (tmd5_hash_payload(&ctx, skb, off + hlen, tcp_len - hlen))
-		return -EFAULT;
-	tmd5_hash_key(&ctx, key);
-	tmd5_final(&ctx, out);
-	return 0;
-}
-
-static void tmd5_digest_tx(struct sk_buff *skb, __be32 saddr, __be32 daddr)
+static void tmd5_digest_tx_common(struct sk_buff *skb, const struct sock *sk,
+				  int family, const void *saddr,
+				  const void *daddr)
 {
 	struct tcphdr *th = tcp_hdr(skb);
+	const struct tmd5_ao_hdr *aoh = NULL;
 	const u8 *md5_loc = NULL;
 	struct tmd5_key key;
-	u8 newhash[TMD5_DIGEST_SIZE];
+	u8 *loc;
+	int maclen, ao, ret;
+	u8 tkey[TMD5_AO_DIGEST_MAX] = { 0 };
+	u32 sne = 0;
 
 	if (th->doff < 5)
 		return;
-	if (tmd5_parse_options(th, &md5_loc))
+	if (tmd5_parse_auth_options(th, &md5_loc, &aoh))
 		return;
-	if (!md5_loc)
+	if (!md5_loc && !aoh)
 		return;
-	if (!tmd5_key_lookup(saddr, ntohs(th->source), daddr, &key)) {
+	ao = aoh != NULL;
+	maclen = ao ? (int)aoh->length - (int)sizeof(*aoh) :
+		      TMD5_DIGEST_SIZE;
+	loc = ao ? (u8 *)(aoh + 1) : (u8 *)md5_loc;
+	if (maclen < 1 || maclen > TMD5_AO_DIGEST_MAX ||
+	    (u8 *)loc + maclen > skb_tail_pointer(skb)) {
+		atomic_long_inc(&c_tx_fail);
+		return;
+	}
+
+	if (ao) {
+		int keyid = aoh->keyid;
+
+		if (family == AF_INET6)
+			ret = tmd5_key_lookup6(saddr, ntohs(th->source), daddr,
+					       1, keyid, false, &key);
+		else
+			ret = tmd5_key_lookup(*(const __be32 *)saddr,
+					      ntohs(th->source),
+					      *(const __be32 *)daddr,
+					      1, keyid, false, &key);
+	} else {
+		if (family == AF_INET6)
+			ret = tmd5_key_lookup6(saddr, ntohs(th->source), daddr,
+					       0, -1, false, &key);
+		else
+			ret = tmd5_key_lookup(*(const __be32 *)saddr,
+					      ntohs(th->source),
+					      *(const __be32 *)daddr,
+					      0, -1, false, &key);
+	}
+	if (!ret) {
 		atomic_long_inc(&c_digest_lookup_miss);
 		return;
 	}
-	if ((u8 *)md5_loc + TMD5_DIGEST_SIZE > skb_tail_pointer(skb)) {
+	if (ao && maclen != (int)key.maclen) {
 		atomic_long_inc(&c_tx_fail);
 		return;
 	}
-	if (tmd5_hash_skb_sa(newhash, &key, saddr, daddr, skb)) {
+
+	if (ao) {
+		__be32 lisn = 0, risn = 0;
+		u32 snd_sne = 0, rcv_sne = 0;
+		bool known;
+
+		if (th->syn && !th->ack) {
+			/* Client SYN: sisn = our ISN, disn = 0 (7.4). */
+			lisn = th->seq;
+			risn = 0;
+			known = true;
+		} else {
+			known = tmd5_ao_conn_get(family, saddr, ntohs(th->source),
+						 daddr, ntohs(th->dest),
+						 &lisn, &risn, &snd_sne, &rcv_sne);
+		}
+		if (sk && sk_fullsock(sk) && !th->syn)
+			snd_sne = tmd5_ao_compute_sne(snd_sne,
+						      tcp_sk(sk)->snd_una,
+						      ntohl(th->seq));
+		tmd5_ao_kdf(&key, tkey, family, saddr, daddr,
+			    th->source, th->dest, lisn, risn);
+		sne = snd_sne;
+		if (th->syn && !th->ack)
+			tmd5_ao_conn_set(family, saddr, ntohs(th->source),
+					 daddr, ntohs(th->dest),
+					 lisn, risn, 0, 0);
+		else if (known)
+			tmd5_ao_conn_set(family, saddr, ntohs(th->source),
+					 daddr, ntohs(th->dest),
+					 0, 0, snd_sne, rcv_sne);
+	}
+
+	if (tmd5_sign_skb(loc, &key, tkey, family, saddr, daddr, skb, th,
+			  ao ? (int)(loc - (u8 *)th) : 0,
+			  (int)(skb->len - ((const u8 *)th - skb->data)), sne)) {
 		atomic_long_inc(&c_tx_fail);
 		return;
 	}
-	memcpy((u8 *)md5_loc, newhash, TMD5_DIGEST_SIZE);
 	atomic_long_inc(&c_tx_signed);
+	if (family == AF_INET6)
+		atomic_long_inc(&c_v6_signed);
+	if (ao)
+		atomic_long_inc(&c_ao_ok);
 }
+
 
 /* ---------------------------------------------------------------------- */
 /* 5.10 tcp_out_options replica (vendor net/ipv4/tcp_output.c layout)      */
@@ -845,6 +1847,16 @@ static void tmd5_digest_tx(struct sk_buff *skb, __be32 saddr, __be32 daddr)
 #define TM_OPTION_MD5			(1 << 2)
 #define TM_OPTION_WSCALE		(1 << 3)
 #define TM_OPTION_FAST_OPEN_COOKIE	(1 << 8)
+#define TM_OPTION_AO			(1 << 11)
+
+/* Builder -> writer -> digest handoff for the TCP-AO header fields.
+ * Both builder and writer run with BH disabled in __tcp_transmit_skb. */
+struct tmd5_ao_slot {
+	u8 sndid;
+	u8 rnext;
+	u8 maclen;
+};
+static DEFINE_PER_CPU(struct tmd5_ao_slot, tmd5_ao_slot);
 
 struct tcp_out_options {
 	u16 options;
@@ -895,10 +1907,20 @@ static unsigned int tmd5_established_options(struct sock *sk,
 	opts->options = 0;
 	*md5 = NULL;
 
-	if (tmd5_key_for_sk(sk, &key)) {
+	if (tmd5_key_for_sk(sk, 0, &key)) {
 		opts->options |= TM_OPTION_MD5;
 		size += TCPOLEN_MD5SIG_ALIGNED;
 		/* 7.4 __tcp_transmit_skb md5 block: no GSO for signed sockets */
+		sk_nocaps_add(sk, NETIF_F_GSO_MASK);
+	} else if (tmd5_key_for_sk(sk, 1, &key)) {
+		struct tmd5_ao_slot *slot = this_cpu_ptr(&tmd5_ao_slot);
+
+		opts->options |= TM_OPTION_AO;
+		opts->hash_size = key.maclen;
+		slot->sndid = key.sndid;
+		slot->rnext = key.rcvid;
+		slot->maclen = key.maclen;
+		size += tmd5_ao_len_aligned(key.maclen);
 		sk_nocaps_add(sk, NETIF_F_GSO_MASK);
 	}
 
@@ -943,13 +1965,24 @@ static unsigned int tmd5_syn_options(struct sock *sk, struct sk_buff *skb,
 	opts->options = 0;
 	*md5 = NULL;
 
-	if (tmd5_key_for_sk(sk, &key)) {
+	if (tmd5_key_for_sk(sk, 0, &key)) {
 		timestamps = false;
 		opts->options |= TM_OPTION_MD5;
 		remaining -= TCPOLEN_MD5SIG_ALIGNED;
 		sk_nocaps_add(sk, NETIF_F_GSO_MASK);
 	} else {
 		timestamps = READ_ONCE(sock_net(sk)->ipv4.sysctl_tcp_timestamps);
+		if (tmd5_key_for_sk(sk, 1, &key)) {
+			struct tmd5_ao_slot *slot = this_cpu_ptr(&tmd5_ao_slot);
+
+			opts->options |= TM_OPTION_AO;
+			opts->hash_size = key.maclen;
+			slot->sndid = key.sndid;
+			slot->rnext = key.rcvid;
+			slot->maclen = key.maclen;
+			remaining -= tmd5_ao_len_aligned(key.maclen);
+			sk_nocaps_add(sk, NETIF_F_GSO_MASK);
+		}
 	}
 
 	/* We always get an MSS option. */
@@ -1013,13 +2046,23 @@ static unsigned int tmd5_synack_options(const struct sock *sk,
 	(void)md5;
 	(void)syn_skb;
 
-	if (tmd5_key_for_rsk(req, &key)) {
+	if (tmd5_key_for_rsk(req, 0, &key)) {
 		opts->options |= TM_OPTION_MD5;
 		remaining -= TCPOLEN_MD5SIG_ALIGNED;
 
 		/* We can't fit any SACK blocks in a packet with MD5 + TS. */
 		if (synack_type != TCP_SYNACK_COOKIE)
 			ireq->tstamp_ok &= !ireq->sack_ok;
+	} else if (tmd5_key_for_rsk(req, 1, &key)) {
+		struct tmd5_ao_slot *slot = this_cpu_ptr(&tmd5_ao_slot);
+
+		opts->options |= TM_OPTION_AO;
+		opts->hash_size = key.maclen;
+		slot->sndid = key.sndid;
+		slot->rnext = key.rcvid;
+		slot->maclen = key.maclen;
+		remaining -= tmd5_ao_len_aligned(key.maclen);
+		ireq->tstamp_ok &= !ireq->sack_ok;
 	}
 
 	/* We always send an MSS option. */
@@ -1063,6 +2106,19 @@ static void tmd5_options_write(__be32 *ptr, struct tcp_sock *tp,
 			       struct tcp_out_options *opts)
 {
 	u16 options = opts->options;	/* mungable copy */
+
+	if (unlikely(TM_OPTION_AO & options)) {
+		struct tmd5_ao_slot *slot = this_cpu_ptr(&tmd5_ao_slot);
+		u8 aolen = slot->maclen + sizeof(struct tmd5_ao_hdr);
+		u8 *p;
+
+		*ptr++ = htonl((TMD5_OPT_AO << 24) | (aolen << 16) |
+			       (slot->sndid << 8) | slot->rnext);
+		opts->hash_location = (__u8 *)ptr;
+		p = (__u8 *)ptr;
+		memset(p, 0, tmd5_ao_len_aligned(slot->maclen));
+		ptr += tmd5_ao_len_aligned(slot->maclen) / 4;
+	}
 
 	if (unlikely(TM_OPTION_MD5 & options)) {
 		*ptr++ = htonl((TCPOPT_NOP << 24) | (TCPOPT_NOP << 16) |
@@ -1222,7 +2278,12 @@ static int tmd5_send_synack(const struct sock *sk, struct dst_entry *dst,
 		/* 7.4 signs the SYN-ACK before the checksum is taken; the
 		 * 5.10 __tcp_v4_send_check() body is inlined here because it
 		 * only installs the partial checksum. */
-		tmd5_digest_tx(skb, ireq->ir_loc_addr, ireq->ir_rmt_addr);
+		tmd5_ao_conn_set(AF_INET, &ireq->ir_loc_addr, ireq->ir_num,
+				 &ireq->ir_rmt_addr, ntohs(ireq->ir_rmt_port),
+				 htonl(tcp_rsk(req)->snt_isn),
+				 htonl(tcp_rsk(req)->rcv_isn), 0, 0);
+		tmd5_digest_tx_common(skb, sk, AF_INET,
+				      &ireq->ir_loc_addr, &ireq->ir_rmt_addr);
 
 		th->check = ~tcp_v4_check(skb->len, ireq->ir_loc_addr,
 					  ireq->ir_rmt_addr, 0);
@@ -1310,20 +2371,20 @@ static void tmd5_send_reset(const struct sock *sk, struct sk_buff *skb)
 		hash_location = NULL;
 	if (sk && sk_fullsock(sk)) {
 		has_key = tmd5_key_lookup(ip_hdr(skb)->daddr, ntohs(th->dest),
-					  ip_hdr(skb)->saddr, &key);
+					  ip_hdr(skb)->saddr, 0, -1, false, &key);
 	} else if (hash_location) {
-		u8 newhash[TMD5_DIGEST_SIZE];
-
 		has_key = tmd5_key_lookup(ip_hdr(skb)->daddr,
-					  ntohs(th->dest),
-					  ip_hdr(skb)->saddr, &key);
+						  ntohs(th->dest),
+						  ip_hdr(skb)->saddr,
+						  0, -1, false, &key);
 		if (!has_key) {
 			/* don't send rst if it can't find key */
 			rcu_read_unlock();
 			return;
 		}
-		if (tmd5_hash_skb_rx(newhash, &key, skb) ||
-		    tmd5_memneq(hash_location, newhash, TMD5_DIGEST_SIZE)) {
+		if (tmd5_md5_verify_skb(hash_location, &key,
+					ip_hdr(skb)->daddr, ip_hdr(skb)->saddr,
+					skb, th)) {
 			rcu_read_unlock();
 			return;
 		}
@@ -1431,7 +2492,7 @@ static void tmd5_send_ack(const struct sock *sk,
 	rep.th.window  = htons(win);
 
 	if (tmd5_key_lookup(ip_hdr(skb)->daddr, ntohs(th->dest),
-			    ip_hdr(skb)->saddr, &mkey)) {
+			    ip_hdr(skb)->saddr, 0, -1, false, &mkey)) {
 		int offset = (tsecr) ? 3 : 0;
 
 		rep.opt[offset++] = htonl((TCPOPT_NOP << 24) |
@@ -1518,7 +2579,8 @@ static unsigned int tmd5_wrap_established_options(struct sock *sk,
 	if (!READ_ONCE(tmd5_active))
 		return orig(sk, skb, opts, md5);
 	if (tmd5_bpf_hdr_opt_flag(tcp_sk(sk))) {
-		if (!tmd5_key_for_sk(sk, &k)) {
+		if (!tmd5_key_for_sk(sk, 0, &k) &&
+		    !tmd5_key_for_sk(sk, 1, &k)) {
 			atomic_long_inc(&c_bpf_delegated);
 			return orig(sk, skb, opts, md5);
 		}
@@ -1538,7 +2600,8 @@ static unsigned int tmd5_wrap_syn_options(struct sock *sk,
 	if (!READ_ONCE(tmd5_active))
 		return orig(sk, skb, opts, md5);
 	if (tmd5_bpf_hdr_opt_flag(tcp_sk(sk))) {
-		if (!tmd5_key_for_sk(sk, &k)) {
+		if (!tmd5_key_for_sk(sk, 0, &k) &&
+		    !tmd5_key_for_sk(sk, 1, &k)) {
 			atomic_long_inc(&c_bpf_delegated);
 			return orig(sk, skb, opts, md5);
 		}
@@ -1564,7 +2627,8 @@ static unsigned int tmd5_wrap_synack_options(const struct sock *sk,
 		return orig(sk, req, mss, skb, opts, md5, foc, synack_type,
 			    syn_skb);
 	if (tmd5_bpf_hdr_opt_flag(tcp_sk(sk))) {
-		if (!tmd5_key_for_rsk(req, &k)) {
+		if (!tmd5_key_for_rsk(req, 0, &k) &&
+		    !tmd5_key_for_rsk(req, 1, &k)) {
 			atomic_long_inc(&c_bpf_delegated);
 			return orig(sk, req, mss, skb, opts, md5, foc,
 				    synack_type, syn_skb);
@@ -1594,7 +2658,17 @@ static void tmd5_wrap_send_check(struct sock *sk, struct sk_buff *skb)
 	if (READ_ONCE(tmd5_active)) {
 		const struct inet_sock *inet = inet_sk(sk);
 
-		tmd5_digest_tx(skb, inet->inet_saddr, inet->inet_daddr);
+		if (sk->sk_family == AF_INET6) {
+			const struct ipv6_pinfo *np = inet6_sk(sk);
+
+			if (np)
+				tmd5_digest_tx_common(skb, sk, AF_INET6,
+						      &np->saddr, &sk->sk_v6_daddr);
+		} else {
+			tmd5_digest_tx_common(skb, sk, AF_INET,
+					      &inet->inet_saddr,
+					      &inet->inet_daddr);
+		}
 	}
 	orig(sk, skb);
 }
@@ -1639,6 +2713,297 @@ static void tmd5_wrap_send_ack(const struct sock *sk, struct sk_buff *skb,
 		      reply_flags, tos);
 }
 
+/* ---- IPv6 send path wrappers (7.4 net/ipv6/tcp_ipv6.c) -------------- */
+
+typedef void (*v6_check_fn)(struct sock *, struct sk_buff *);
+typedef struct dst_entry *(*v6_route_req_t)(const struct sock *,
+					    struct flowi6 *,
+					    const struct request_sock *, u8);
+typedef int (*ip6_xmit_fn)(const struct sock *, struct sk_buff *,
+			   struct flowi6 *, __u32, struct ipv6_txoptions *,
+			   int, u32);
+typedef struct dst_entry *(*ip6_dst_lookup_flow_fn)(struct net *,
+						    const struct sock *,
+						    struct flowi6 *,
+						    const struct in6_addr *);
+
+static struct dst_entry *(*k_route_req6)(const struct sock *, struct flowi6 *,
+					 const struct request_sock *, u8);
+static ip6_xmit_fn k_ip6_xmit;
+static ip6_dst_lookup_flow_fn k_ip6_dst_lookup_flow;
+
+static void tmd5_wrap_v6_send_check(struct sock *sk, struct sk_buff *skb)
+{
+	v6_check_fn orig = (v6_check_fn)hooks[TMD5_H_V6_SEND_CHECK].orig_fn;
+
+	if (READ_ONCE(tmd5_active) && sk && sk->sk_family == AF_INET6) {
+		const struct ipv6_pinfo *np = inet6_sk(sk);
+
+		if (np)
+			tmd5_digest_tx_common(skb, sk, AF_INET6,
+					      &np->saddr, &sk->sk_v6_daddr);
+	}
+	orig(sk, skb);
+}
+
+static int tmd5_v6_send_synack(const struct sock *sk, struct dst_entry *dst,
+			       struct flowi *fl, struct request_sock *req,
+			       struct tcp_fastopen_cookie *foc,
+			       enum tcp_synack_type synack_type,
+			       struct sk_buff *syn_skb)
+{
+	const struct inet_request_sock *ireq = inet_rsk(req);
+	const struct ipv6_pinfo *np = inet6_sk(sk);
+	struct ipv6_txoptions *opt;
+	struct flowi6 *fl6 = &fl->u.ip6;
+	struct sk_buff *skb;
+	int err = -ENOMEM;
+	u8 tclass;
+
+	if (!dst && k_route_req6 &&
+	    (dst = k_route_req6(sk, fl6, req, IPPROTO_TCP)) == NULL)
+		goto done;
+
+	skb = k_make_synack(sk, dst, req, foc, synack_type, syn_skb);
+	if (!skb)
+		goto done;
+
+	tmd5_ao_conn_set(AF_INET6, &ireq->ir_v6_loc_addr, ireq->ir_num,
+			 &ireq->ir_v6_rmt_addr, ntohs(ireq->ir_rmt_port),
+			 htonl(tcp_rsk(req)->snt_isn),
+			 htonl(tcp_rsk(req)->rcv_isn), 0, 0);
+	tmd5_digest_tx_common(skb, sk, AF_INET6,
+			      &ireq->ir_v6_loc_addr, &ireq->ir_v6_rmt_addr);
+
+	__tcp_v6_send_check(skb, &ireq->ir_v6_loc_addr,
+			    &ireq->ir_v6_rmt_addr);
+	fl6->daddr = ireq->ir_v6_rmt_addr;
+	if (np->repflow && ireq->pktopts)
+		fl6->flowlabel = ip6_flowlabel(ipv6_hdr(ireq->pktopts));
+
+	tclass = READ_ONCE(sock_net(sk)->ipv4.sysctl_tcp_reflect_tos) ?
+			(tcp_rsk(req)->syn_tos & ~INET_ECN_MASK) |
+			(np->tclass & INET_ECN_MASK) : np->tclass;
+	if (!INET_ECN_is_capable(tclass) &&
+	    tmd5_bpf_ca_needs_ecn((struct sock *)req))
+		tclass |= INET_ECN_ECT_0;
+
+	rcu_read_lock();
+	opt = ireq->ipv6_opt;
+	if (!opt)
+		opt = rcu_dereference(np->opt);
+	if (k_ip6_xmit)
+		err = k_ip6_xmit(sk, skb, fl6, skb->mark ? : sk->sk_mark,
+				 opt, tclass, sk->sk_priority);
+	rcu_read_unlock();
+	err = net_xmit_eval(err);
+done:
+	return err;
+}
+
+static int tmd5_wrap_v6_send_synack(const struct sock *sk, struct dst_entry *dst,
+				    struct flowi *fl, struct request_sock *req,
+				    struct tcp_fastopen_cookie *foc,
+				    enum tcp_synack_type synack_type,
+				    struct sk_buff *syn_skb)
+{
+	send_synack_fn orig = (send_synack_fn)hooks[TMD5_H_V6_SEND_SYNACK].orig_fn;
+
+	if (!READ_ONCE(tmd5_active) || !k_ip6_xmit || !k_route_req6)
+		return orig(sk, dst, fl, req, foc, synack_type, syn_skb);
+	return tmd5_v6_send_synack(sk, dst, fl, req, foc, synack_type, syn_skb);
+}
+
+/* Ported tcp_v6_send_reset(): verifies an inbound MD5/AO MAC before
+ * replying and signs the RST with the matching key (7.4 tcp_ao_prepare_reset
+ * semantics: LISTEN -> sisn=th->seq, disn=0). */
+static void tmd5_v6_send_reset(const struct sock *sk, struct sk_buff *skb)
+{
+	const struct tcphdr *th = tcp_hdr(skb);
+	const struct ipv6hdr *ipv6h = ipv6_hdr(skb);
+	const struct tmd5_ao_hdr *aoh = NULL;
+	const u8 *md5_loc = NULL;
+	struct {
+		struct tcphdr th;
+		__be32 opt[16];
+	} rep;
+	struct tmd5_key key;
+	u8 tkey[TMD5_AO_DIGEST_MAX] = { 0 };
+	u8 newhash[TMD5_AO_DIGEST_MAX];
+	struct flowi6 fl6;
+	struct sk_buff *buff;
+	struct tcphdr *t1;
+	struct net *net = sk ? sock_net(sk) : dev_net(skb_dst(skb)->dev);
+	struct sock *ctl_sk = net->ipv6.tcp_sk;
+	struct dst_entry *dst;
+	unsigned int tot_len = sizeof(struct tcphdr);
+	u32 seq = 0, ack_seq = 0, sne = 0;
+	int ao = 0, has_key = 0, maclen = 0;
+	u8 *hash_loc = NULL;
+
+	if (th->rst)
+		return;
+	if (!sk && !ipv6_unicast_destination(skb))
+		return;
+
+	rcu_read_lock();
+	if (tmd5_parse_auth_options(th, &md5_loc, &aoh)) {
+		rcu_read_unlock();
+		return;
+	}
+	ao = aoh != NULL;
+	maclen = ao ? (int)aoh->length - 4 : TMD5_DIGEST_SIZE;
+	if (ao) {
+		int keyid = aoh->keyid;
+
+		has_key = tmd5_key_lookup6(&ipv6h->daddr, ntohs(th->dest),
+					   &ipv6h->saddr, 1, keyid, true, &key);
+		if (has_key && maclen == (int)key.maclen) {
+			__be32 lisn = 0, risn = 0;
+			u32 ssne = 0, rsne = 0;
+
+			tmd5_ao_conn_get(AF_INET6, &ipv6h->daddr, ntohs(th->dest),
+					 &ipv6h->saddr, ntohs(th->source),
+					 &lisn, &risn, &ssne, &rsne);
+			if (!lisn)
+				lisn = th->seq;
+			tmd5_ao_kdf(&key, tkey, AF_INET6, &ipv6h->daddr,
+				    &ipv6h->saddr, th->dest, th->source,
+				    lisn, risn);
+			if (tmd5_ao_hash_skb(newhash, &key, tkey, AF_INET6,
+					     &ipv6h->saddr, &ipv6h->daddr,
+					     skb, th,
+					     (unsigned int)((const u8 *)th - skb->data),
+					     (int)((u8 *)(aoh + 1) - (u8 *)th),
+					     (int)(skb->len -
+						   ((const u8 *)th - skb->data)),
+					     sne) ||
+			    tmd5_memneq((u8 *)(aoh + 1), newhash, maclen))
+				has_key = 0;
+		} else {
+			has_key = 0;
+		}
+	} else if (md5_loc) {
+		has_key = tmd5_key_lookup6(&ipv6h->daddr, ntohs(th->dest),
+					   &ipv6h->saddr, 0, -1, false, &key);
+		if (has_key) {
+			struct tmd5_ctx ctx;
+			struct tcphdr thcopy = *th;
+			unsigned int hlen = th->doff << 2;
+			unsigned int off = (unsigned int)((const u8 *)th - skb->data);
+			unsigned int tcp_len = skb->len - off;
+
+			tmd5_init(&ctx);
+			tmd5_hash_headers6(&ctx, &ipv6h->daddr, &ipv6h->saddr,
+					   &thcopy, (int)tcp_len);
+			if (tcp_len > hlen &&
+			    tmd5_hash_payload(&ctx, skb, off + hlen,
+					      tcp_len - hlen))
+				has_key = 0;
+			else {
+				tmd5_hash_key(&ctx, &key);
+				tmd5_final(&ctx, newhash);
+				if (tmd5_memneq(md5_loc, newhash,
+						TMD5_DIGEST_SIZE))
+					has_key = 0;
+			}
+		}
+	} else {
+		has_key = tmd5_key_lookup6(&ipv6h->daddr, ntohs(th->dest),
+					   &ipv6h->saddr, 0, -1, false, &key);
+	}
+	rcu_read_unlock();
+	if (!has_key)
+		return;
+
+	if (ao)
+		tot_len += tmd5_ao_len_aligned(key.maclen);
+	else
+		tot_len += TCPOLEN_MD5SIG_ALIGNED;
+
+	if (th->ack)
+		seq = ntohl(th->ack_seq);
+	else
+		ack_seq = ntohl(th->seq) + th->syn + th->fin +
+			  skb->len - (th->doff << 2);
+
+	memset(&rep, 0, sizeof(rep));
+	t1 = &rep.th;
+	t1->dest = th->source;
+	t1->source = th->dest;
+	t1->doff = tot_len / 4;
+	t1->seq = htonl(seq);
+	t1->ack_seq = htonl(ack_seq);
+	t1->ack = !th->ack;
+	t1->rst = 1;
+
+	if (ao) {
+		u8 aolen = key.maclen + sizeof(struct tmd5_ao_hdr);
+		u8 *p = (u8 *)&rep.opt[0];
+
+		*((__be32 *)p) = htonl((TMD5_OPT_AO << 24) | (aolen << 16) |
+				       (key.sndid << 8) | key.rcvid);
+		hash_loc = p + 4;
+		memset(hash_loc, 0, tmd5_ao_len_aligned(key.maclen));
+		tmd5_ao_hash_hdr(hash_loc, &key, tkey, AF_INET6,
+				 &ipv6h->daddr, &ipv6h->saddr,
+				 t1, (int)(hash_loc - (u8 *)t1), 0);
+		atomic_long_inc(&c_rst_signed);
+	} else {
+		rep.opt[0] = htonl((TCPOPT_NOP << 24) | (TCPOPT_NOP << 16) |
+				   (TCPOPT_MD5SIG << 8) | TCPOLEN_MD5SIG);
+		tmd5_hash_hdr6((u8 *)&rep.opt[1], &key,
+			       &ipv6h->daddr, &ipv6h->saddr, t1);
+		atomic_long_inc(&c_rst_signed);
+	}
+
+	buff = alloc_skb(MAX_HEADER + sizeof(struct ipv6hdr) + tot_len,
+			 GFP_ATOMIC);
+	if (!buff)
+		return;
+	skb_reserve(buff, MAX_HEADER + sizeof(struct ipv6hdr) + tot_len);
+	t1 = skb_push(buff, tot_len);
+	skb_reset_transport_header(buff);
+	memcpy(t1, &rep.th, tot_len);
+
+	memset(&fl6, 0, sizeof(fl6));
+	fl6.daddr = ipv6h->saddr;
+	fl6.saddr = ipv6h->daddr;
+	buff->ip_summed = CHECKSUM_PARTIAL;
+	buff->csum = 0;
+	__tcp_v6_send_check(buff, &fl6.saddr, &fl6.daddr);
+	fl6.flowi6_proto = IPPROTO_TCP;
+	fl6.fl6_dport = t1->dest;
+	fl6.fl6_sport = t1->source;
+	fl6.flowi6_uid = sock_net_uid(net, sk && sk_fullsock(sk) ? sk : NULL);
+	if (sk)
+		fl6.flowi6_mark = sk->sk_mark;
+	if (k_ip6_dst_lookup_flow) {
+		dst = k_ip6_dst_lookup_flow(sock_net(ctl_sk), ctl_sk, &fl6, NULL);
+		if (!IS_ERR(dst)) {
+			skb_dst_set(buff, dst);
+			if (k_ip6_xmit)
+				k_ip6_xmit(ctl_sk, buff, &fl6, fl6.flowi6_mark,
+					   NULL, 0, 0);
+			TCP_INC_STATS(net, TCP_MIB_OUTSEGS);
+			TCP_INC_STATS(net, TCP_MIB_OUTRSTS);
+			return;
+		}
+	}
+	kfree_skb(buff);
+}
+
+static void tmd5_wrap_v6_send_reset(const struct sock *sk, struct sk_buff *skb)
+{
+	send_reset_fn orig = (send_reset_fn)hooks[TMD5_H_V6_SEND_RESET].orig_fn;
+
+	if (!READ_ONCE(tmd5_active) || !k_ip6_xmit || !k_ip6_dst_lookup_flow) {
+		orig(sk, skb);
+		return;
+	}
+	tmd5_v6_send_reset(sk, skb);
+}
+
 static const char *const tmd5_hook_names[TMD5_H_COUNT] = {
 	"tcp_established_options",
 	"tcp_syn_options",
@@ -1648,6 +3013,9 @@ static const char *const tmd5_hook_names[TMD5_H_COUNT] = {
 	"tcp_v4_send_synack",
 	"tcp_v4_send_reset",
 	"tcp_v4_send_ack",
+	"tcp_v6_send_check",
+	"tcp_v6_send_synack",
+	"tcp_v6_send_reset",
 };
 
 static void *const tmd5_hook_wrappers[TMD5_H_COUNT] = {
@@ -1659,18 +3027,164 @@ static void *const tmd5_hook_wrappers[TMD5_H_COUNT] = {
 	(void *)tmd5_wrap_send_synack,
 	(void *)tmd5_wrap_send_reset,
 	(void *)tmd5_wrap_send_ack,
+	(void *)tmd5_wrap_v6_send_check,
+	(void *)tmd5_wrap_v6_send_synack,
+	(void *)tmd5_wrap_v6_send_reset,
 };
 
 /* ---------------------------------------------------------------------- */
 /* RX verify hook (netfilter NF_INET_LOCAL_IN) — 7.4 tcp_inbound_hash()    */
 /* ---------------------------------------------------------------------- */
 
-static struct nf_hook_ops tmd5_nf_ops = {
-	.hook = NULL, /* set in tmd5_enable to tmd5_nf_hook (below) */
+/* ---------------------------------------------------------------------- */
+/* RX verify hook (NF_INET_LOCAL_IN) — 7.4 tcp_inbound_hash(), v4 + v6    */
+/* ---------------------------------------------------------------------- */
+
+static struct nf_hook_ops tmd5_nf_ops4 = {
 	.pf = NFPROTO_IPV4,
 	.hooknum = NF_INET_LOCAL_IN,
 	.priority = NF_IP_PRI_FIRST,
 };
+
+static struct nf_hook_ops tmd5_nf_ops6 = {
+	.pf = NFPROTO_IPV6,
+	.hooknum = NF_INET_LOCAL_IN,
+	.priority = NF_IP6_PRI_FIRST,
+};
+
+/* Verify one TCP segment. ipoff/thoff are offsets into skb->data, th points
+ * to the copied TCP header (at least th->doff*4 bytes in hdrbuf). */
+static unsigned int tmd5_verify_in(int family, struct sk_buff *skb,
+				   unsigned int thoff,
+				   const struct tcphdr *th,
+				   const void *saddr, const void *daddr,
+				   int tcp_len)
+{
+	const struct tmd5_ao_hdr *aoh = NULL;
+	const u8 *md5_loc = NULL;
+	struct tmd5_key key;
+	u8 tkey[TMD5_AO_DIGEST_MAX] = { 0 };
+	u8 newhash[TMD5_AO_DIGEST_MAX];
+	unsigned int hlen = th->doff << 2;
+	int ao, maclen, has_key, ret;
+	u32 sne = 0;
+
+	if (tmd5_parse_auth_options(th, &md5_loc, &aoh)) {
+		atomic_long_inc(&c_rx_badhdr);
+		return NF_DROP;
+	}
+	ao = aoh != NULL;
+	maclen = ao ? (int)aoh->length - 4 : TMD5_DIGEST_SIZE;
+	if (ao && (maclen < 1 || maclen > TMD5_AO_DIGEST_MAX))
+		return NF_DROP;
+
+	if (family == AF_INET6)
+		has_key = tmd5_key_lookup6(daddr, ntohs(th->dest), saddr,
+					   ao, ao ? (int)aoh->keyid : -1,
+					   true, &key);
+	else
+		has_key = tmd5_key_lookup(*(const __be32 *)daddr,
+					  ntohs(th->dest),
+					  *(const __be32 *)saddr,
+					  ao, ao ? (int)aoh->keyid : -1,
+					  true, &key);
+
+	if (!md5_loc && !aoh) {
+		bool ao_key = false;
+
+		if (family == AF_INET6)
+			ao_key = tmd5_key_lookup6(daddr, ntohs(th->dest), saddr,
+						  1, -1, true, &key);
+		else
+			ao_key = tmd5_key_lookup(*(const __be32 *)daddr,
+						 ntohs(th->dest),
+						 *(const __be32 *)saddr,
+						 1, -1, true, &key);
+		if (has_key || ao_key) {
+			if (ao_key)
+				atomic_long_inc(&c_ao_missing);
+			atomic_long_inc(&c_rx_missing);
+			return NF_DROP;
+		}
+		return NF_ACCEPT;
+	}
+	if (!has_key || (ao && maclen != (int)key.maclen)) {
+		if (ao)
+			atomic_long_inc(&c_ao_missing);
+		atomic_long_inc(&c_rx_unexpected);
+		return NF_DROP;
+	}
+	if (tcp_len < (int)hlen) {
+		atomic_long_inc(&c_rx_badhdr);
+		return NF_DROP;
+	}
+
+	if (ao) {
+		__be32 lisn = 0, risn = 0;
+		u32 ssne = 0, rsne = 0;
+		bool known;
+
+		if (th->syn && !th->ack) {
+			/* Inbound SYN: peer ISN is the KDF sisn, disn = 0. */
+			risn = th->seq;
+			lisn = 0;
+			known = true;
+		} else if (th->syn && th->ack) {
+			/* Inbound SYN-ACK: ack_seq-1 is our ISN, th->seq peer ISN. */
+			lisn = htonl(ntohl(th->ack_seq) - 1);
+			risn = th->seq;
+			known = true;
+		} else {
+			known = tmd5_ao_conn_get(family, daddr, ntohs(th->dest),
+						 saddr, ntohs(th->source),
+						 &lisn, &risn, &ssne, &rsne);
+			if (known)
+				sne = rsne;
+		}
+		/* KDF in the receive direction: source=peer, dest=local,
+		 * sisn=peer ISN, disn=our ISN. */
+		tmd5_ao_kdf(&key, tkey, family, saddr, daddr,
+			    th->source, th->dest, risn, lisn);
+		if (known)
+			tmd5_ao_conn_set(family, daddr, ntohs(th->dest),
+					 saddr, ntohs(th->source),
+					 lisn, risn, ssne, rsne);
+
+		ret = tmd5_ao_hash_skb(newhash, &key, tkey, family,
+				       saddr, daddr, skb, th, thoff,
+				       (int)((const u8 *)(aoh + 1) - (const u8 *)th),
+				       tcp_len, sne);
+	} else {
+		struct tmd5_ctx ctx;
+		struct tcphdr thcopy = *th;
+		unsigned int off = thoff;
+
+		tmd5_init(&ctx);
+		if (family == AF_INET6)
+			tmd5_hash_headers6(&ctx, daddr, saddr, &thcopy, tcp_len);
+		else
+			tmd5_hash_headers(&ctx, *(const __be32 *)daddr,
+					  *(const __be32 *)saddr, &thcopy,
+					  tcp_len);
+		ret = tmd5_hash_payload(&ctx, skb, off + hlen,
+					(unsigned int)tcp_len - hlen);
+		if (!ret) {
+			tmd5_hash_key(&ctx, &key);
+			tmd5_final(&ctx, newhash);
+		}
+	}
+	if (ret || tmd5_memneq(ao ? (const u8 *)(aoh + 1) : md5_loc,
+			       newhash, (size_t)maclen)) {
+		if (ao)
+			atomic_long_inc(&c_ao_bad);
+		atomic_long_inc(&c_rx_bad);
+		return NF_DROP;
+	}
+	if (ao)
+		atomic_long_inc(&c_ao_ok);
+	atomic_long_inc(&c_rx_ok);
+	return NF_ACCEPT;
+}
 
 static unsigned int tmd5_nf_hook(void *priv, struct sk_buff *skb,
 				 const struct nf_hook_state *state)
@@ -1678,82 +3192,79 @@ static unsigned int tmd5_nf_hook(void *priv, struct sk_buff *skb,
 	struct iphdr _iph, *iph;
 	struct tcphdr _th, *th;
 	u8 hdrbuf[60];
-	unsigned int ipoff, thoff, optlen, tcp_len;
-	const u8 *md5_loc = NULL;
-	struct tmd5_key key;
-	int has_key, rc;
+	unsigned int ipoff, thoff, tcp_len;
 
 	(void)priv;
 	(void)state;
-
 	ipoff = (unsigned int)(skb_network_header(skb) - skb->data);
-	iph = skb_header_pointer(skb, ipoff, sizeof(_iph), &_iph);
+	iph = skb_header_pointer(skb, (int)ipoff, sizeof(_iph), &_iph);
 	if (!iph || iph->protocol != IPPROTO_TCP)
 		return NF_ACCEPT;
-	if (iph->ihl < 5 || ntohs(iph->tot_len) < iph->ihl * 4 + sizeof(struct tcphdr))
+	if (iph->ihl < 5 ||
+	    ntohs(iph->tot_len) < iph->ihl * 4 + sizeof(struct tcphdr))
 		return NF_ACCEPT;
 	thoff = ipoff + iph->ihl * 4;
-	th = skb_header_pointer(skb, thoff, sizeof(_th), &_th);
+	th = skb_header_pointer(skb, (int)thoff, sizeof(_th), &_th);
 	if (!th)
 		return NF_ACCEPT;
-	optlen = th->doff * 4;
-	if (optlen < sizeof(struct tcphdr) || optlen > 60)
+	if (th->doff < 5 || th->doff * 4 > 60 ||
+	    th->doff * 4 > (int)(skb->len - thoff))
 		return NF_ACCEPT;
-	if (optlen > sizeof(struct tcphdr)) {
-		if (skb_copy_bits(skb, (int)thoff, hdrbuf, (int)optlen))
-			return NF_ACCEPT;
-		th = (struct tcphdr *)hdrbuf;
-	}
-
-	rc = tmd5_parse_options(th, &md5_loc);
-	if (rc) {
-		atomic_long_inc(&c_rx_badhdr);
-		return NF_DROP;
-	}
-
-	has_key = tmd5_key_lookup(iph->daddr, ntohs(th->dest), iph->saddr,
-				  &key);
-
-	if (!md5_loc) {
-		/* 7.4 tcp_inbound_hash(): unsigned segment for a keyed tuple. */
-		if (has_key) {
-			atomic_long_inc(&c_rx_missing);
-			return NF_DROP;
-		}
+	if (skb_copy_bits(skb, (int)thoff, hdrbuf, th->doff * 4))
 		return NF_ACCEPT;
-	}
-	if (!has_key) {
-		/* 7.4 tcp_inbound_md5_hash(): MD5 present, no key expected. */
-		atomic_long_inc(&c_rx_unexpected);
-		return NF_DROP;
-	}
-
 	tcp_len = ntohs(iph->tot_len) - iph->ihl * 4;
-	if (tcp_len < optlen) {
-		atomic_long_inc(&c_rx_badhdr);
-		return NF_DROP;
-	}
-	{
-		u8 newhash[TMD5_DIGEST_SIZE];
-		struct tmd5_ctx ctx;
-		struct tcphdr thcopy = *th;
+	return tmd5_verify_in(AF_INET, skb, thoff, (struct tcphdr *)hdrbuf,
+			      &iph->saddr, &iph->daddr, (int)tcp_len);
+}
 
-		tmd5_init(&ctx);
-		tmd5_hash_headers(&ctx, iph->daddr, iph->saddr, &thcopy, tcp_len);
-		if (tmd5_hash_payload(&ctx, skb, thoff + optlen,
-				      tcp_len - optlen)) {
-			atomic_long_inc(&c_rx_bad);
-			return NF_DROP;
-		}
-		tmd5_hash_key(&ctx, &key);
-		tmd5_final(&ctx, newhash);
-		if (tmd5_memneq(md5_loc, newhash, TMD5_DIGEST_SIZE)) {
-			atomic_long_inc(&c_rx_bad);
-			return NF_DROP;
-		}
+static unsigned int tmd5_nf_hook6(void *priv, struct sk_buff *skb,
+				  const struct nf_hook_state *state)
+{
+	struct ipv6hdr _ip6h, *ip6h;
+	struct tcphdr _th, *th;
+	u8 hdrbuf[60];
+	unsigned int ipoff, thoff, tcp_len;
+	int nexthdr;
+
+	(void)priv;
+	(void)state;
+	ipoff = (unsigned int)(skb_network_header(skb) - skb->data);
+	ip6h = skb_header_pointer(skb, (int)ipoff, sizeof(_ip6h), &_ip6h);
+	if (!ip6h)
+		return NF_ACCEPT;
+	nexthdr = ip6h->nexthdr;
+	thoff = ipoff + sizeof(struct ipv6hdr);
+	/* Walk extension headers (RFC 2460) to reach TCP. */
+	while (nexthdr != IPPROTO_TCP) {
+		struct {
+			u8 nexthdr;
+			u8 hdrlen;
+		} ext;
+		unsigned int len;
+
+		if (!nf_ip6_ext_hdr(nexthdr))
+			return NF_ACCEPT;
+		if (nexthdr == IPPROTO_FRAGMENT)
+			return NF_ACCEPT;
+		if (skb_copy_bits(skb, (int)thoff, &ext, sizeof(ext)))
+			return NF_ACCEPT;
+		len = ((unsigned int)ext.hdrlen + 1) * 8;
+		if (!len || thoff + len > skb->len)
+			return NF_ACCEPT;
+		nexthdr = ext.nexthdr;
+		thoff += len;
 	}
-	atomic_long_inc(&c_rx_ok);
-	return NF_ACCEPT;
+	th = skb_header_pointer(skb, (int)thoff, sizeof(_th), &_th);
+	if (!th)
+		return NF_ACCEPT;
+	if (th->doff < 5 || th->doff * 4 > 60 ||
+	    th->doff * 4 > (int)(skb->len - thoff))
+		return NF_ACCEPT;
+	if (skb_copy_bits(skb, (int)thoff, hdrbuf, th->doff * 4))
+		return NF_ACCEPT;
+	tcp_len = skb->len - thoff;
+	return tmd5_verify_in(AF_INET6, skb, thoff, (struct tcphdr *)hdrbuf,
+			      &ip6h->saddr, &ip6h->daddr, (int)tcp_len);
 }
 
 /* ---------------------------------------------------------------------- */
@@ -1772,7 +3283,8 @@ static int tmd5_enable(void)
 		return -EPERM;
 	if (!k_module_alloc || !k_set_memory_x || !k_flush_icache ||
 	    !k_patch_text || !k_nf_reg || !k_nf_unreg || !k_init_net ||
-	    !k_route_req || !k_make_synack || !k_build_send_pkt || !k_send_reply)
+	    !k_route_req || !k_make_synack || !k_build_send_pkt || !k_send_reply ||
+	    !k_route_req6 || !k_ip6_xmit || !k_ip6_dst_lookup_flow)
 		return -ENOENT;
 	mutex_lock(&tmd5_mutex);
 	for (i = 0; i < TMD5_H_COUNT; i++) {
@@ -1787,14 +3299,20 @@ static int tmd5_enable(void)
 		if (rc)
 			goto out_unpatch;
 	}
-	tmd5_nf_ops.hook = tmd5_nf_hook;
-	rc = k_nf_reg((struct net *)k_init_net, &tmd5_nf_ops);
+	tmd5_nf_ops4.hook = tmd5_nf_hook;
+	rc = k_nf_reg((struct net *)k_init_net, &tmd5_nf_ops4);
 	if (rc)
 		goto out_unpatch;
+	tmd5_nf_ops6.hook = tmd5_nf_hook6;
+	rc = k_nf_reg((struct net *)k_init_net, &tmd5_nf_ops6);
+	if (rc)
+		goto out_unreg4;
 	WRITE_ONCE(tmd5_active, 1);
 	mutex_unlock(&tmd5_mutex);
-	pr_info("tcp_md5: enabled (8 hooks patched, LOCAL_IN verify registered)\n");
+	pr_info("tcp_md5: enabled (11 hooks patched, IPv4+IPv6 LOCAL_IN verify registered)\n");
 	return 0;
+out_unreg4:
+	k_nf_unreg((struct net *)k_init_net, &tmd5_nf_ops4);
 out_unpatch:
 	for (i = 0; i < TMD5_H_COUNT; i++)
 		tmd5_hook_unpatch(&hooks[i]);
@@ -1813,8 +3331,10 @@ static void tmd5_disable(void)
 		return;
 	}
 	WRITE_ONCE(tmd5_active, 0);
-	if (k_nf_unreg && k_init_net)
-		k_nf_unreg((struct net *)k_init_net, &tmd5_nf_ops);
+	if (k_nf_unreg && k_init_net) {
+		k_nf_unreg((struct net *)k_init_net, &tmd5_nf_ops6);
+		k_nf_unreg((struct net *)k_init_net, &tmd5_nf_ops4);
+	}
 	for (i = 0; i < TMD5_H_COUNT; i++)
 		tmd5_hook_unpatch(&hooks[i]);
 	mutex_unlock(&tmd5_mutex);
@@ -1877,6 +3397,96 @@ static void sb_keyhex(const u8 *k, u8 len)
 }
 
 static bool tmd5_is_ws(char c) { return c == ' ' || c == '\t'; }
+
+static void sb_ip6(const struct in6_addr *a)
+{
+	int i;
+
+	for (i = 0; i < 16; i += 2) {
+		if (i)
+			sb_c(':');
+		sb_h((a->s6_addr[i] << 8) | a->s6_addr[i + 1]);
+	}
+}
+
+static int tmd5_parse_ipv6(const char *s, struct in6_addr *addr, u8 *prefix)
+{
+	u16 w[8];
+	const char *q = s;
+	int i = 0, compress = -1;
+
+	*prefix = 128;
+	memset(w, 0, sizeof(w));
+	while (*q && *q != '/') {
+		unsigned int v = 0;
+		int digits = 0;
+
+		if (*q == ':') {
+			if (q[1] != ':' || compress >= 0)
+				return -EINVAL;
+			compress = i;
+			q += 2;
+			if (!*q || *q == '/')
+				break;
+			continue;
+		}
+		while (*q && *q != ':' && *q != '/') {
+			int h;
+
+			if (*q >= '0' && *q <= '9') h = *q - '0';
+			else if (*q >= 'a' && *q <= 'f') h = *q - 'a' + 10;
+			else if (*q >= 'A' && *q <= 'F') h = *q - 'A' + 10;
+			else return -EINVAL;
+			v = (v << 4) | (unsigned int)h;
+			if (v > 0xffff)
+				return -EINVAL;
+			q++;
+			digits++;
+		}
+		if (!digits || i >= 8)
+			return -EINVAL;
+		w[i++] = (u16)v;
+		if (*q == ':') {
+			if (q[1] == ':')
+				continue;
+			q++;
+			if (!*q || *q == '/')
+				return -EINVAL;
+		}
+	}
+	if (compress >= 0) {
+		int tail = i - compress, k;
+
+		if (tail >= 8)
+			return -EINVAL;
+		for (k = i - 1; k >= compress; k--)
+			w[k + 8 - i] = w[k];
+		for (k = compress; k < 8 - tail; k++)
+			w[k] = 0;
+	} else if (i != 8) {
+		return -EINVAL;
+	}
+	if (*q == '/') {
+		int pv = 0, digits = 0;
+
+		q++;
+		while (*q >= '0' && *q <= '9') {
+			pv = pv * 10 + (*q - '0');
+			if (pv > 128)
+				return -EINVAL;
+			q++;
+			digits++;
+		}
+		if (!digits)
+			return -EINVAL;
+		*prefix = (u8)pv;
+	}
+	if (*q)
+		return -EINVAL;
+	for (i = 0; i < 8; i++)
+		addr->s6_addr16[i] = htons(w[i]);
+	return 0;
+}
 
 static int tmd5_parse_u16(const char *s, u16 *out)
 {
@@ -2000,46 +3610,93 @@ static __be32 tmd5_prefix_mask(u8 prefixlen)
 	return htonl(m);
 }
 
-/* add/del <lport|*> [<laddr>] <raddr>[/<prefix>] [<key>] */
-static int tmd5_key_cmd(char **tok, int ntok, bool is_add)
+/* selector forms:
+ *   [ao] add <lport|*> [<laddr>] <raddr>[/<prefix>] [md5:]<key>
+ *   ao   add <lport|*> [<laddr>] <raddr>[/<prefix>] <algo> <sndid> <rcvid> <maclen> <key>
+ *   [ao] del <lport|*> [<laddr>] <raddr>[/<prefix>]
+ */
+static int tmd5_key_cmd(char **tok, int ntok, bool is_add, int ao, int family)
 {
 	u16 lport = 0;
-	u8 lport_set = 0, laddr_set = 0, prefixlen = 32;
+	u8 laddr_set = 0, lport_set = 0, prefix = family == AF_INET6 ? 128 : 32;
+	u8 key[TMD5_AO_MAXKEYLEN], keylen = 0;
+	u8 algo = TMD5_AO_ALGO_HMAC_SHA1, maclen = TMD5_AO_MACLEN_DEFAULT;
+	u8 sndid = 0, rcvid = 0, keyflags = 0;
 	__be32 laddr = 0, raddr = 0, mask;
-	u8 key[TCP_MD5SIG_MAXKEYLEN];
-	u8 keylen = 0;
-	int i, rc, raddr_idx;
+	struct in6_addr laddr6 = {}, raddr6 = {}, mask6;
+	int i, rc, raddr_idx, opt_idx;
 
-	if (ntok < (is_add ? 4 : 3) || ntok > (is_add ? 5 : 4))
+	if (ao && family != AF_INET6 && !is_add)
 		return -EINVAL;
+	{
+		struct in6_addr tmp6;
+		__be32 tmp4;
+		u8 pfx;
+
+		if (family == AF_INET6)
+			raddr_idx = (ntok > 3 &&
+				     !tmd5_parse_ipv6(tok[3], &tmp6, &pfx)) ? 3 : 2;
+		else
+			raddr_idx = (ntok > 3 &&
+				     !tmd5_parse_ipv4(tok[3], &tmp4, &pfx)) ? 3 : 2;
+	}
 	if (strcmp(tok[1], "*") != 0) {
 		rc = tmd5_parse_u16(tok[1], &lport);
 		if (rc)
 			return rc;
 		lport_set = 1;
 	}
-	if (ntok == (is_add ? 5 : 4)) {
-		rc = tmd5_parse_ipv4(tok[2], &laddr, &prefixlen);
-		if (rc)
-			return rc;
-		/* a laddr has no /prefix; full match only */
-		if (prefixlen != 32)
-			return -EINVAL;
+	if (raddr_idx == 3) {
+		if (family == AF_INET6) {
+			rc = tmd5_parse_ipv6(tok[2], &laddr6, &prefix);
+			if (rc || prefix != 128)
+				return -EINVAL;
+		} else {
+			rc = tmd5_parse_ipv4(tok[2], &laddr, &prefix);
+			if (rc || prefix != 32)
+				return -EINVAL;
+		}
 		laddr_set = 1;
-		raddr_idx = 3;
-		prefixlen = 32;
-		/* the address prefix belongs to raddr, parsed next */
-	} else {
-		raddr_idx = 2;
+		prefix = family == AF_INET6 ? 128 : 32;
 	}
-	rc = tmd5_parse_ipv4(tok[raddr_idx], &raddr, &prefixlen);
-	if (rc)
-		return rc;
-	mask = tmd5_prefix_mask(prefixlen);
-	if (is_add) {
-		rc = tmd5_parse_key(tok[raddr_idx + 1], key, &keylen);
+	if (family == AF_INET6) {
+		rc = tmd5_parse_ipv6(tok[raddr_idx], &raddr6, &prefix);
 		if (rc)
 			return rc;
+		tmd5_prefix_mask6(prefix, &mask6);
+	} else {
+		rc = tmd5_parse_ipv4(tok[raddr_idx], &raddr, &prefix);
+		if (rc)
+			return rc;
+		mask = tmd5_prefix_mask(prefix);
+	}
+	if (is_add) {
+		opt_idx = raddr_idx + 1;
+		if (ao) {
+			unsigned long v;
+
+			if (ntok != opt_idx + 5)
+				return -EINVAL;
+			if (kstrtoul(tok[opt_idx], 0, &v) || v < 1 || v > 3)
+				return -EINVAL;
+			algo = (u8)v;
+			if (kstrtoul(tok[opt_idx + 1], 0, &v) || v > 255)
+				return -EINVAL;
+			sndid = (u8)v;
+			if (kstrtoul(tok[opt_idx + 2], 0, &v) || v > 255)
+				return -EINVAL;
+			rcvid = (u8)v;
+			if (kstrtoul(tok[opt_idx + 3], 0, &v) ||
+			    v < 1 || v > tmd5_ao_digest_size(algo))
+				return -EINVAL;
+			maclen = (u8)v;
+			opt_idx += 4;
+		}
+		rc = tmd5_parse_key(tok[opt_idx], key, &keylen);
+		if (rc || !keylen || keylen > TMD5_AO_MAXKEYLEN)
+			return rc ? : -EINVAL;
+		if (ao && algo == TMD5_AO_ALGO_CMAC_AES128 && keylen != 16)
+			return -EINVAL;
 	}
 
 	spin_lock_irq(&tmd5_key_lock);
@@ -2047,39 +3704,64 @@ static int tmd5_key_cmd(char **tok, int ntok, bool is_add)
 		for (i = 0; i < TMD5_MAX_KEYS; i++) {
 			struct tmd5_key *k = &tmd5_keys[i];
 
-			if (!k->used)
+			if (!k->used || k->ao != ao || k->family != family)
 				continue;
 			if (k->lport_set != lport_set ||
 			    (lport_set && k->lport != lport))
 				continue;
-			if (k->laddr_set != laddr_set ||
-			    (laddr_set && k->laddr != laddr))
+			if (k->laddr_set != laddr_set)
 				continue;
-			if (k->raddr != raddr || k->prefixlen != prefixlen)
-				continue;
+			if (family == AF_INET6) {
+				if (laddr_set &&
+				    memcmp(&k->laddr6, &laddr6, 16))
+					continue;
+				if (k->raddr6.s6_addr32[0] != raddr6.s6_addr32[0] ||
+				    k->raddr6.s6_addr32[1] != raddr6.s6_addr32[1] ||
+				    k->raddr6.s6_addr32[2] != raddr6.s6_addr32[2] ||
+				    k->raddr6.s6_addr32[3] != raddr6.s6_addr32[3] ||
+				    k->prefixlen6 != prefix)
+					continue;
+			} else {
+				if (laddr_set && k->laddr != laddr)
+					continue;
+				if (k->raddr != raddr || k->prefixlen != prefix)
+					continue;
+			}
 			k->used = 0;
 			tmd5_wipe(k, sizeof(*k));
 		}
 		spin_unlock_irq(&tmd5_key_lock);
 		return 0;
 	}
-	/* replace an identical selector, else take a free slot */
-	for (i = -1; i < TMD5_MAX_KEYS; i++) {
-		struct tmd5_key *k;
+	/* Replace an identical selector (including family and ao). */
+	for (i = 0; i < TMD5_MAX_KEYS; i++) {
+		struct tmd5_key *k = &tmd5_keys[i];
 
-		if (i >= 0) {
-			k = &tmd5_keys[i];
-			if (!k->used ||
-			    k->lport_set != lport_set ||
-			    (lport_set && k->lport != lport) ||
-			    k->laddr_set != laddr_set ||
-			    (laddr_set && k->laddr != laddr) ||
-			    k->raddr != raddr || k->prefixlen != prefixlen)
+		if (!k->used || k->ao != ao || k->family != family)
+			continue;
+		if (k->lport_set != lport_set ||
+		    (lport_set && k->lport != lport) ||
+		    k->laddr_set != laddr_set)
+			continue;
+		if (family == AF_INET6) {
+			if (laddr_set && memcmp(&k->laddr6, &laddr6, 16))
+				continue;
+			if (memcmp(&k->raddr6, &raddr6, 16) ||
+			    k->prefixlen6 != prefix)
 				continue;
 		} else {
-			break;
+			if (laddr_set && k->laddr != laddr)
+				continue;
+			if (k->raddr != raddr || k->prefixlen != prefix)
+				continue;
 		}
+		tmd5_wipe(k->key, sizeof(k->key));
 		k->keylen = keylen;
+		k->algo = algo;
+		k->maclen = maclen;
+		k->sndid = sndid;
+		k->rcvid = rcvid;
+		k->keyflags = keyflags;
 		memcpy(k->key, key, keylen);
 		spin_unlock_irq(&tmd5_key_lock);
 		return 0;
@@ -2091,14 +3773,25 @@ static int tmd5_key_cmd(char **tok, int ntok, bool is_add)
 			continue;
 		memset(k, 0, sizeof(*k));
 		k->used = 1;
+		k->family = family;
+		k->ao = ao;
 		k->laddr_set = laddr_set;
 		k->lport_set = lport_set;
-		k->prefixlen = prefixlen;
+		k->prefixlen = prefix;
+		k->prefixlen6 = prefix;
 		k->laddr = laddr;
 		k->raddr = raddr;
 		k->mask = mask;
+		k->laddr6 = laddr6;
+		k->raddr6 = raddr6;
+		k->mask6 = mask6;
 		k->lport = lport;
 		k->keylen = keylen;
+		k->algo = algo;
+		k->maclen = maclen;
+		k->sndid = sndid;
+		k->rcvid = rcvid;
+		k->keyflags = keyflags;
 		memcpy(k->key, key, keylen);
 		spin_unlock_irq(&tmd5_key_lock);
 		return 0;
@@ -2141,6 +3834,10 @@ static ssize_t tmd5_read(struct file *f, char __user *buf, size_t len,
 	sb_s(" bpf_conflict="); sb_d(atomic_long_read(&c_bpf_conflict));
 	sb_s(" digest_lookup_miss=");
 	sb_d(atomic_long_read(&c_digest_lookup_miss));
+	sb_s(" ao_ok="); sb_d(atomic_long_read(&c_ao_ok));
+	sb_s(" ao_bad="); sb_d(atomic_long_read(&c_ao_bad));
+	sb_s(" ao_missing="); sb_d(atomic_long_read(&c_ao_missing));
+	sb_s(" v6_signed="); sb_d(atomic_long_read(&c_v6_signed));
 	sb_c('\n');
 	for (i = 0; i < TMD5_H_COUNT; i++) {
 		sb_s("hook "); sb_s(tmd5_hook_names[i]);
@@ -2156,24 +3853,40 @@ static ssize_t tmd5_read(struct file *f, char __user *buf, size_t len,
 
 		if (!k->used)
 			continue;
-		sb_s("key lport=");
+		sb_s("key family="); sb_s(k->family == AF_INET6 ? "v6" : "v4");
+		sb_s(" auth="); sb_s(k->ao ? "ao" : "md5");
+		if (k->ao) {
+			sb_s(" algo="); sb_d(k->algo);
+			sb_s(" sndid="); sb_d(k->sndid);
+			sb_s(" rcvid="); sb_d(k->rcvid);
+			sb_s(" maclen="); sb_d(k->maclen);
+		}
+		sb_s(" lport=");
 		if (k->lport_set)
 			sb_d(k->lport);
 		else
 			sb_c('*');
 		sb_s(" laddr=");
-		if (k->laddr_set)
-			sb_ip(k->laddr);
-		else
+		if (!k->laddr_set)
 			sb_c('*');
-		sb_s(" raddr="); sb_ip(k->raddr);
-		sb_s("/"); sb_d(k->prefixlen);
+		else if (k->family == AF_INET6)
+			sb_ip6(&k->laddr6);
+		else
+			sb_ip(k->laddr);
+		sb_s(" raddr=");
+		if (k->family == AF_INET6) {
+			sb_ip6(&k->raddr6);
+			sb_s("/"); sb_d(k->prefixlen6);
+		} else {
+			sb_ip(k->raddr);
+			sb_s("/"); sb_d(k->prefixlen);
+		}
 		sb_s(" keylen="); sb_d(k->keylen);
 		sb_s(" key="); sb_keyhex(k->key, k->keylen);
 		sb_c('\n');
 	}
 	spin_unlock_irqrestore(&tmd5_key_lock, flags);
-	sb_s("cmds: enable | disable | add <lport|*> [<laddr>] <raddr>[/<prefix>] <key|hex:..> | del <lport|*> [<laddr>] <raddr>[/<prefix>] | flush | 0\n");
+	sb_s("cmds: enable | disable | add <lport|*> [<laddr>] <raddr>[/<prefix>] <key|hex:..> | ao add <lport|*> [<laddr>] <raddr>[/<prefix6>] <algo> <sndid> <rcvid> <maclen> <key> | del | ao del | flush | 0\n");
 	mutex_unlock(&tmd5_mutex);
 	if (!k_srb)
 		return -EIO;
@@ -2183,9 +3896,9 @@ static ssize_t tmd5_read(struct file *f, char __user *buf, size_t len,
 static ssize_t tmd5_write(struct file *f, const char __user *ubuf, size_t len,
 			  loff_t *pp)
 {
-	char tmp[192];
-	char *tok[6];
-	int ntok = 0, rc = 0, i;
+	char tmp[384];
+	char *tok[14];
+	int ntok = 0, rc = 0, i, ao = 0, family = AF_INET, idx = 0;
 	long n;
 	char *p;
 
@@ -2202,7 +3915,7 @@ static ssize_t tmd5_write(struct file *f, const char __user *ubuf, size_t len,
 			 tmp[n - 1] == ' ' || tmp[n - 1] == '\t'))
 		tmp[--n] = 0;
 	p = tmp;
-	while (ntok < 6) {
+	while (ntok < 14) {
 		while (*p && tmd5_is_ws(*p))
 			p++;
 		if (!*p)
@@ -2215,24 +3928,36 @@ static ssize_t tmd5_write(struct file *f, const char __user *ubuf, size_t len,
 	}
 	if (ntok == 0)
 		return -EINVAL;
+	if (!strcmp(tok[0], "ao")) {
+		ao = 1;
+		idx = 1;
+	}
+	if (idx >= ntok)
+		return -EINVAL;
 
-	if (!strcmp(tok[0], "enable")) {
+	if (!ao && !strcmp(tok[idx], "enable")) {
 		rc = tmd5_enable();
-	} else if (!strcmp(tok[0], "disable")) {
+	} else if (!ao && !strcmp(tok[idx], "disable")) {
 		tmd5_disable();
-	} else if (!strcmp(tok[0], "add") && ntok >= 4) {
-		rc = tmd5_key_cmd(tok, ntok, true);
-	} else if (!strcmp(tok[0], "del") && ntok >= 3) {
-		rc = tmd5_key_cmd(tok, ntok, false);
-	} else if (!strcmp(tok[0], "flush")) {
+	} else if (!strcmp(tok[idx], "add") || !strcmp(tok[idx], "del")) {
+		bool is_add = !strcmp(tok[idx], "add");
+
+		if (ntok >= idx + 3 && !strcmp(tok[idx + 1], "v6")) {
+			family = AF_INET6;
+			idx++;
+		}
+		rc = tmd5_key_cmd(tok + idx, ntok - idx, is_add, ao, family);
+	} else if (!ao && !strcmp(tok[idx], "flush")) {
 		spin_lock_irq(&tmd5_key_lock);
 		for (i = 0; i < TMD5_MAX_KEYS; i++) {
-			if (tmd5_keys[i].used) {
+			if (tmd5_keys[i].used)
 				tmd5_wipe(&tmd5_keys[i], sizeof(tmd5_keys[i]));
-			}
 		}
 		spin_unlock_irq(&tmd5_key_lock);
-	} else if (!strcmp(tok[0], "0")) {
+		spin_lock_irq(&tmd5_ao_conn_lock);
+		memset(tmd5_ao_conns, 0, sizeof(tmd5_ao_conns));
+		spin_unlock_irq(&tmd5_ao_conn_lock);
+	} else if (!ao && !strcmp(tok[idx], "0")) {
 		atomic_long_set(&c_tx_signed, 0);
 		atomic_long_set(&c_tx_nokey, 0);
 		atomic_long_set(&c_tx_fail, 0);
@@ -2246,6 +3971,10 @@ static ssize_t tmd5_write(struct file *f, const char __user *ubuf, size_t len,
 		atomic_long_set(&c_bpf_delegated, 0);
 		atomic_long_set(&c_bpf_conflict, 0);
 		atomic_long_set(&c_digest_lookup_miss, 0);
+		atomic_long_set(&c_ao_ok, 0);
+		atomic_long_set(&c_ao_bad, 0);
+		atomic_long_set(&c_ao_missing, 0);
+		atomic_long_set(&c_v6_signed, 0);
 	} else {
 		rc = -EINVAL;
 	}
@@ -2293,11 +4022,14 @@ static int __init tmd5_mod_init(void)
 	k_make_synack = (make_synack_fn_t)kln("tcp_make_synack");
 	k_build_send_pkt = (build_send_pkt_fn_t)kln("ip_build_and_send_pkt");
 	k_send_reply = (send_unicast_reply_fn_t)kln("ip_send_unicast_reply");
+	k_route_req6 = (v6_route_req_t)kln("inet6_csk_route_req");
+	k_ip6_xmit = (ip6_xmit_fn)kln("ip6_xmit");
+	k_ip6_dst_lookup_flow = (ip6_dst_lookup_flow_fn)kln("ip6_dst_lookup_flow");
 	if (pcreate && k_srb)
 		tmd5_pde = pcreate("tcp_md5", 0600, NULL, &tmd5_pops);
-	pr_err("tcp_md5: ready proc=%d allow_patch=%d patch=%px nf=%px bpf=%px\n",
+	pr_err("tcp_md5: ready proc=%d allow_patch=%d patch=%px nf=%px v6=%px/%px\n",
 	       tmd5_pde != NULL, allow_patch, (void *)k_patch_text,
-	       (void *)k_nf_reg, (void *)k_bpf_sock_ops);
+	       (void *)k_nf_reg, (void *)k_route_req6, (void *)k_ip6_xmit);
 	return 0;
 }
 
@@ -2312,5 +4044,5 @@ static void __exit tmd5_mod_exit(void)
 module_init(tmd5_mod_init);
 module_exit(tmd5_mod_exit);
 MODULE_LICENSE("GPL");
-MODULE_DESCRIPTION("F-009 TCP MD5SIG (RFC 2385) backport: 7.4 port independent of CONFIG_TCP_MD5SIG");
+MODULE_DESCRIPTION("F-009 TCP MD5SIG (RFC 2385) + TCP-AO (RFC 5925/5926) backport for IPv4/IPv6");
 MODULE_AUTHOR("h2");

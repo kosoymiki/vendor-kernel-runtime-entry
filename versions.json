@@ -1,8 +1,8 @@
 {
   "release": {
-    "version": "2.1.6",
-    "versionCode": 23,
-    "date": "2026-12-29"
+    "version": "2.1.7",
+    "versionCode": 24,
+    "date": "2026-12-30"
   },
   "modules": [
     {
@@ -207,12 +207,12 @@
     },
     {
       "name": "tcp_md5",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "status": "deep entry",
-      "sha256": "bc797175aa49471b2ae270e67fa604f7197b034440b195c114651c9a4e71d1dc",
-      "gate": "tests/qemu_tcp_md5_gate.sh + tests/qemu_smp_stress_gate.sh",
-      "note": "own RFC 2385 TCP MD5SIG backport (7.4 port) independent of CONFIG_TCP_MD5SIG=n: /proc/tcp_md5 key table, 8 stop_machine prologue trampolines (options builders, options_write, send_check, send_synack, send_reset, send_ack), netfilter LOCAL_IN verify",
-      "body": "Own TCP MD5SIG:\n7.4 md5 + option\nbuilders + hashing +\nLOCAL_IN verify",
+      "sha256": "901c4835e920a52e717e8851d3fe2c816845063324382b943c02a8d13e748256",
+      "gate": "tests/qemu_tcp_md5_gate.sh + tests/device_deep_test.sh tcp_md5",
+      "note": "own RFC 2385 TCP MD5SIG + RFC 5925/5926 TCP-AO backport for IPv4+IPv6 at CONFIG_TCP_MD5SIG=n: self-contained MD5/SHA-1/SHA-256/HMAC/AES-128-CMAC, 11 stop_machine prologue trampolines, v4/v6 LOCAL_IN verify, RFC 5926 KDF + AO connection ISN/SNE state, /proc key table",
+      "body": "Own TCP MD5SIG + AO:\nMD5, HMAC-SHA1/256,\nAES-128-CMAC, IPv4+IPv6",
       "dir": "modules/tcp_md5"
     },
     {
@@ -418,33 +418,44 @@
       "boundary": "shmem swap entries counted evicted only (5.10 has no swap_cache_get_shadow); bucket_order=0 on 64-bit"
     },
     "tcp_md5": {
-      "gate": "tests/qemu_tcp_md5_gate.sh PASS (GATE_RC=0)",
-      "hooks": {
-        "tcp_established_options": 5,
-        "tcp_syn_options": 8,
-        "tcp_synack_options": 5,
-        "tcp_options_write": 8,
-        "tcp_v4_send_check": 12,
-        "tcp_v4_send_synack": 8,
-        "tcp_v4_send_reset": 10,
-        "tcp_v4_send_ack": 10
-      },
+      "gate": "tests/qemu_tcp_md5_gate.sh PASS (GATE_RC=0, 17/17 cases)",
+      "hooks": 11,
+      "crypto": [
+        "MD5",
+        "HMAC-SHA1",
+        "HMAC-SHA256",
+        "AES-128-CMAC",
+        "RFC5926-KDF"
+      ],
+      "host_vectors": "test_tmd5_crypto 8/8 PASS; test_tmd5_kdf 6/6 PASS",
       "cases": {
-        "plain_active": "connected=1 data=ok",
-        "ok": "connected=1 data=ok tx_signed=10 rx_ok=10",
-        "badkey": "connected=0 rx_bad=1",
-        "nomd5": "connected=0 rx_missing=1",
-        "unexpected": "connected=0 rx_unexpected=1",
+        "v4_md5": "plain/ok/badkey/nomd5/unexpected PASS",
+        "v6_md5": "v6plain/v6ok/v6bad/v6nomd5 PASS",
+        "v4_ao": "ao_ok(SHA1)/ao_bad/ao_nomac/ao_sha256/ao_cmac PASS",
+        "v6_ao": "ao_v6ok(SHA256)/ao_v6bad PASS",
         "disable": "active=0 hooks_patched=0 plain ok counters frozen"
       },
+      "counters_final": {
+        "tx_signed": 65,
+        "rx_ok": 60,
+        "rx_bad": 4,
+        "rx_missing": 3,
+        "rx_unexpected": 1,
+        "ao_ok": 82,
+        "ao_bad": 2,
+        "ao_missing": 1,
+        "v6_signed": 22
+      },
       "device": {
-        "enabled_hooks": 8,
-        "tx_signed": 19,
-        "rx_ok": 20,
-        "rx_bad": 2,
+        "enabled_hooks": 11,
+        "fails": 0,
+        "tx_signed": 13,
+        "rx_ok": 13,
+        "v6_signed": 10,
+        "ao_ok": 20,
         "plain_after_disable": "ok"
       },
-      "boundary": "IPv4 only, MD5 only (no TCP-AO); BPF hdr-opt delegated/counted"
+      "boundary": "IPv4+IPv6, MD5+TCP-AO; BPF hdr-opt delegated/counted; allow_smp=1 required on SMP"
     }
   }
 }

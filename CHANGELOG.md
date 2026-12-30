@@ -6,6 +6,32 @@ recorded here. The current release is always the only one on the GitHub
 release is published (git tags are kept). Detailed per-release notes are
 generated from `versions.json` by `tools/release_notes.py`.
 
+## v2.1.7 — 2026-12-30 — `tcp_md5` IPv4+IPv6 + TCP-AO (RFC 5925/5926)
+
+**Package:** `module.zip` with **22 modules**. One module upgraded, no breaking
+changes.
+
+### Upgraded modules
+
+- `tcp_md5` 1.1.0 — own TCP MD5SIG (RFC 2385) + TCP-AO (RFC 5925/5926) for
+  IPv4 and IPv6, independent of `CONFIG_TCP_MD5SIG=n` / `CONFIG_TCP_AO=n`.
+  Self-contained MD5, SHA-1, SHA-256, HMAC-SHA1/SHA-256, AES-128-CMAC (RFC 4493),
+  RFC 5926 KDF, AO connection ISN/SNE state; 11 stop_machine prologue
+  trampolines (8 IPv4 + 3 IPv6) and v4/v6 `NF_INET_LOCAL_IN` verify hooks;
+  `/proc/tcp_md5` gains `v6`, `ao add/del`, algo/keyid/maclen and new counters.
+  Gate: `tests/qemu_tcp_md5_gate.sh` (17/17 cases PASS, all 4 algorithms both
+  positive and negative), `tests/device_deep_test.sh tcp_md5` (SMP, 0 fails).
+
+### Evidence (this release)
+
+- Host crypto vectors: 8/8 SHA/HMAC/AES/CMAC RFC vectors + 6/6 RFC 5926 KDF
+  vectors (v4/v6 x 3 algorithms) against Python `cryptography`.
+- QEMU: `qemu_tcp_md5_gate` PASS 17/17 (`tx_signed=65 rx_ok=60 ao_ok=82
+  ao_bad=2 ao_missing=1 v6_signed=22`).
+- Device: `device_deep_test.sh tcp_md5` PASS `fails=0` (`hooks_patched=11`,
+  `v6_signed=10`, `ao_ok=20`, bad-key drops on both MD5 and AO).
+- Static: `tools/check_versions.py` PASS, `tests/static_checks.sh` PASS.
+
 ## v2.1.6 — 2026-12-29 — new ntsync module (22 modules)
 
 **Package:** `module.zip` with **22 modules**. One new module, no breaking

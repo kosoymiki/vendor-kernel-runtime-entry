@@ -195,7 +195,7 @@ Full detail, including what text patching does *not* prove: [`docs/ENTRYPOINTS.m
 | [`mglru_probe`](modules/mglru/) | 1.1.0 | experimental | reclaim-path kprobes + modes 0-5 policy (nr[] scaling, generation-aware, priority 0x2b) | `modes gate PASS: 61→30 · 220→110 · 69→103 · prio mode` · `d42972f8…` |
 | [`vmscan_hook`](modules/vmscan_hook/) | 1.5.1 | experimental | custom shrink_lruvec + four-list sort + shrink_node_memcgs entry hook; SMP-guarded text patch (allow_patch=0) | ``calls=89 scans=18903 moved=9374640` · SMP guard` · `255771ed…` |
 | [`ktramp`](modules/ktramp/) | 1.6.0 | experimental | Stage K/L/M/N MGLRU parity (mode 4: 7.4 lru_gen semantic clock) + allow_patch opt-in (default 0) + SMP guard | `Stage N: sem=1,3,32,0,0 seqmax=6 seqmin=3/3 · gates PASS` · `c9ebea26…` |
-| [`tcp_md5`](modules/tcp_md5/) | 1.0.0 | deep entry | own RFC 2385 TCP MD5SIG backport (7.4 port) independent of `CONFIG_TCP_MD5SIG=n`: 8 stop_machine trampolines, /proc key table, LOCAL_IN verify (IPv4/MD5 only) | `device fails=0 · tx_signed=19 rx_ok=20 · rx_bad=2` · `bc797175…` |
+| [`tcp_md5`](modules/tcp_md5/) | 1.1.0 | deep entry | own RFC 2385 TCP MD5SIG + RFC 5925/5926 TCP-AO backport for IPv4+IPv6 (`CONFIG_TCP_MD5SIG=n`): self-contained MD5/SHA-1/SHA-256/HMAC/AES-128-CMAC, 11 stop_machine trampolines, v4/v6 LOCAL_IN verify, RFC 5926 KDF | `qemu 17/17 PASS · device fails=0 · tx_signed=65 ao_ok=82 v6_signed=22` · `901c4835…` |
 | [`ntsync`](modules/ntsync/) | 1.0.0 | deep entry | 7.4 ntsync runtime port: /dev/ntsync miscdevice, anon sem/mutex/event objects, wait_any/wait_all, all 14 ioctls | `QEMU gate PASS (sem/event/timeout)` · `186682b3…` |
 
 The library is the point of the project: each module is built from this tree by
@@ -294,7 +294,7 @@ modes.
 | `mglru_probe.ko` | `d42972f8ce04dddcbbf100c9d6cd7ed7b3fc78cfd50d3907a3030b68c725a312` | `tests/qemu_mglru_gate.sh` |
 | `vmscan_hook.ko` | `255771ed0649e06e67e9921735aa4762815074456ec8e6bc25344235a7063fe3` | `tests/qemu_vmscan_hook_gate.sh` |
 | `ktramp.ko` | `c9ebea2683238227c36db5858531ee5a1908ca3da5c83ccc55988e2effdeae18` | `tests/qemu_ktramp_gate.sh + tests/qemu_ktramp_stageN_gate.sh` |
-| `tcp_md5.ko` | `bc797175aa49471b2ae270e67fa604f7197b034440b195c114651c9a4e71d1dc` | `tests/qemu_tcp_md5_gate.sh + tests/qemu_smp_stress_gate.sh` |
+| `tcp_md5.ko` | `901c4835e920a52e717e8851d3fe2c816845063324382b943c02a8d13e748256` | `tests/qemu_tcp_md5_gate.sh + tests/device_deep_test.sh tcp_md5` |
 | `ntsync.ko` | `186682b3445f4e87dd02b726ed90cfbcc4349f7005e0f0955eafdad2c1ed9e79` | `tests/qemu_ntsync_gate.sh + tests/qemu_probe_gate.sh` |
 
 Measured on QEMU with the exact stock `Image` (`-smp 1`, `maxcpus=1`; the SMP stress gate runs `-smp 4` MTTCG) — refreshed 2026-12-21 against the artifacts pinned above:
@@ -349,6 +349,7 @@ explicit gap list; the 5.10 → 7.4 delta is measured in
 
 | tag | what landed |
 |---|---|
+| [v2.1.7](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v2.1.7) | `tcp_md5` 1.1.0: own IPv4+IPv6 TCP MD5SIG + TCP-AO (RFC 5925/5926), self-contained HMAC-SHA1/256 + AES-128-CMAC, 11 hooks, 17/17 QEMU + SMP device PASS |
 | [v2.1.6](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v2.1.6) | new `ntsync` module (22nd): 7.4 NT sync primitives runtime port, /dev/ntsync sem/mutex/event + wait_any/wait_all |
 | [v2.1.5](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v2.1.5) | futex2 handlers 449/454/455/456 in syscall_track dispatch (7.4 validation, vendor core delegation) |
 | [v2.1.4](https://github.com/kosoymiki/vendor-kernel-runtime-entry/releases/tag/v2.1.4) | `syscall_track` 1.1.0: el0_svc trampoline dispatch, own cachestat(451)/mseal(462)/epoll_pwait2(441) handlers from 7.4 |

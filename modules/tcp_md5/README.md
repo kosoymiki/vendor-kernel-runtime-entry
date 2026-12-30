@@ -1,4 +1,4 @@
-# tcp_md5 — own RFC 2385 TCP MD5SIG (7.4 backport at `CONFIG_TCP_MD5SIG=n`)
+# tcp_md5 — own RFC 2385 TCP MD5SIG + RFC 5925/5926 TCP-AO (7.4 backport for IPv4+IPv6)
 
 > 🚧 **Active development** — part of a library that grows regularly. New
 > modules and stages land as they pass their QEMU gates; interfaces and
@@ -7,10 +7,10 @@
 | field | value |
 |---|---|
 | module | `tcp_md5` |
-| version | `1.0.0` |
+| version | `1.1.0` |
 | status | deep entry |
-| artifact sha256 | `bc797175aa49471b2ae270e67fa604f7197b034440b195c114651c9a4e71d1dc` |
-| gate | `tests/qemu_tcp_md5_gate.sh + tests/qemu_smp_stress_gate.sh` |
+| artifact sha256 | `901c4835e920a52e717e8851d3fe2c816845063324382b943c02a8d13e748256` |
+| gate | `tests/qemu_tcp_md5_gate.sh + tests/device_deep_test.sh tcp_md5` |
 | track | [`docs/BACKPORT-7.4.md`](../../docs/BACKPORT-7.4.md) |
 
 ## What it does
@@ -34,11 +34,11 @@ sources and implemented entirely in the module:
   `rx_unexpected`).
 - Signed sockets are marked `sk_nocaps_add(sk, NETIF_F_GSO_MASK)`.
 
-Eight kernel functions are intercepted through stop_machine prologue
+Eleven kernel functions are intercepted through stop_machine prologue
 trampolines (`aarch64_insn_patch_text` → SMP-safe, `allow_smp=1` needed on
 multi-CPU): `tcp_established_options`, `tcp_syn_options`, `tcp_synack_options`,
 `tcp_options_write`, `tcp_v4_send_check`, `tcp_v4_send_synack`,
-`tcp_v4_send_reset`, `tcp_v4_send_ack`. The module is inert until `enable`.
+`tcp_v4_send_reset`, `tcp_v4_send_ack`, `tcp_v6_send_check`, `tcp_v6_send_synack`, `tcp_v6_send_reset`. The module is inert until `enable`.
 
 ## Control surface
 

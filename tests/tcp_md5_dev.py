@@ -2,9 +2,11 @@
 """Loopback helper for device_deep_test.sh tcp_md5.
 
 Modes:
-  ok / plain  server + client exchange ping/pong on 127.0.0.1:47878
-  badkey      the server must NOT accept: the client SYN carries an MD5 the
-              server key does not match, so the segment is dropped
+  ok / plain             IPv4 MD5 server + client exchange on 127.0.0.1:47878
+  badkey                 the server must NOT accept a mismatched MD5
+  v6ok / v6badkey        same on ::1:47879
+  ao_ok / ao_badkey      IPv4 TCP-AO exchange on 127.0.0.1:47880
+  ao_v6ok / ao_v6badkey  IPv6 TCP-AO exchange on ::1:47881
 Exit code 0 = expected behaviour observed.
 """
 import socket
@@ -12,10 +14,10 @@ import sys
 import threading
 
 
-def exchange():
-    srv = socket.socket()
+def exchange(family, port):
+    srv = socket.socket(family, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    srv.bind(("127.0.0.1", 47878))
+    srv.bind(("::1" if family == socket.AF_INET6 else "127.0.0.1", port))
     srv.listen(4)
     srv.settimeout(3)
     res = {}
@@ -33,7 +35,9 @@ def exchange():
     t = threading.Thread(target=acc)
     t.start()
     try:
-        s = socket.create_connection(("127.0.0.1", 47878), timeout=3)
+        s = socket.create_connection(
+            ("::1" if family == socket.AF_INET6 else "127.0.0.1", port),
+            timeout=3)
         s.settimeout(2)
         s.sendall(b"ping")
         res["cli"] = s.recv(16)
@@ -47,10 +51,10 @@ def exchange():
     return 0 if ok else 1
 
 
-def badkey():
-    srv = socket.socket()
+def badkey(family, port):
+    srv = socket.socket(family, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    srv.bind(("127.0.0.1", 47878))
+    srv.bind(("::1" if family == socket.AF_INET6 else "127.0.0.1", port))
     srv.listen(4)
     srv.settimeout(1.5)
     got = []
@@ -66,7 +70,9 @@ def badkey():
     t = threading.Thread(target=acc)
     t.start()
     try:
-        s = socket.create_connection(("127.0.0.1", 47878), timeout=1.5)
+        s = socket.create_connection(
+            ("::1" if family == socket.AF_INET6 else "127.0.0.1", port),
+            timeout=1.5)
         s.close()
     except Exception:  # noqa: BLE001 - a dropped SYN times out
         pass
@@ -79,10 +85,14 @@ def badkey():
 
 def main() -> int:
     mode = sys.argv[1] if len(sys.argv) > 1 else "ok"
-    if mode in ("ok", "plain"):
-        return exchange()
-    if mode == "badkey":
-        return badkey()
+    v6 = mode.startswith("v6") or mode.startswith("ao_v6")
+    fam = socket.AF_INET6 if v6 else socket.AF_INET
+    if mode in ("ok", "plain", "v6ok", "ao_ok", "ao_v6ok"):
+        port = (47879 if v6 else 47878) if "ao" not in mode else (47881 if v6 else 47880)
+        return exchange(fam, port)
+    if mode in ("badkey", "v6badkey", "ao_badkey", "ao_v6badkey"):
+        port = (47879 if v6 else 47878) if "ao" not in mode else (47881 if v6 else 47880)
+        return badkey(fam, port)
     print("unknown mode")
     return 2
 
